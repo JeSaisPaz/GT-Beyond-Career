@@ -1,0 +1,4 @@
+build/
+*.gtmod
+node_modules/
+.DS_Store

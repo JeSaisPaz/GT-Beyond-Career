@@ -1,0 +1,633 @@
+// Career Race, Dual-Entry Championship, Driving Mission, Dynamic AI Grid, Scene Atmosphere, and GT3 Prize Roulette runner.
+import { addCredits } from "gtts:career";
+import { carSpec, cars, currentCar, giveCar } from "gtts:cars";
+import { launchChallenge, launchRace } from "gtts:gameplay";
+import type { OpponentSpec, RaceResult } from "gtts:gameplay";
+import { resetScene, setScene } from "gtts:scene";
+import { playSound } from "gtts:sound";
+import { formatCredits, random } from "gtts:time";
+import { ask, closePage, openPage, text, updatePage } from "gtts:ui";
+import type { PageFrame } from "gtts:ui";
+import { findEventById } from "./catalog";
+import { SCENE_MOODS, VANILLA_NERF_KEEP_PCT } from "./constants";
+import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct } from "./licences";
+import { checkCarEligibility, computeStockPP } from "./pp";
+import {
+  activeChamp,
+  careerState,
+  recordRoundFinish,
+  saveActiveChamp,
+  saveCareer,
+  setPendingTicker,
+} from "./state";
+import { buildPlayerPhysicsForCar, buildPlayerSetupForCar, clearRaceTuning, prepareRaceTuning } from "./tuning";
+import type { EventDef, RoundDef, SceneMood } from "./types";
+
+const CHAMP_POINTS: int[] = [10, 6, 4, 3];
+
+export let activeLaunchMood: SceneMood = "day";
+export let activeLaunchCarId: string = "";
+export let modLaunchActive: boolean = false;
+
+interface PendingRoulette {
+  eventId: string;
+  eventName: string;
+  cars: string[];
+}
+
+let pendingRoulette: PendingRoulette | nil = null;
+let pendingOpenChampMenu: boolean = false;
+
+// Build 3 balanced, authentic AI opponents for an event using live SpecDB filtering.
+export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCars?: string[]): OpponentSpec[] {
+  const skillBase: int = round.aiSkill ?? defaultSkillForHall(ev.hall);
+  const chosen: string[] = [];
+
+  if (fixedAiCars != null && fixedAiCars.length > 0) {
+    for (const c of fixedAiCars) {
+      chosen.push(c);
+    }
+  } else if (ev.rivals != null && ev.rivals.length > 0) {
+    for (const c of ev.rivals) {
+      chosen.push(c);
+    }
+  } else {
+    const all = cars();
+    const pool: string[] = [];
+    const targetPP: int = ev.kind == "bounty" && ev.id.includes("bounty_ud") ? ev.rules.maxPP + 50 : ev.rules.maxPP;
+    const minPP: int = targetPP - 65 > 220 ? targetPP - 65 : 220;
+    const maxPP: int = targetPP + 15;
+
+    if (all.ok) {
+      for (const id of all.value) {
+        const sp = carSpec(id);
+        if (!sp.ok) {
+          continue;
+        }
+        const pp = computeStockPP(sp.value);
+        if (pp < minPP || pp > maxPP) {
+          continue;
+        }
+        if (ev.rules.drivetrain != null && ev.rules.drivetrain.length > 0 && !ev.rules.drivetrain.includes(sp.value.drivetrain)) {
+          continue;
+        }
+        if (ev.rules.countries != null && ev.rules.countries.length > 0 && !ev.rules.countries.includes(sp.value.countryCode)) {
+          continue;
+        }
+        if (ev.rules.makers != null && ev.rules.makers.length > 0) {
+          const mk = sp.value.makerLabel.toLowerCase();
+          const tn = sp.value.tunerLabel.toLowerCase();
+          let okMk = false;
+          for (const w of ev.rules.makers) {
+            if (mk.includes(w) || tn.includes(w)) {
+              okMk = true;
+            }
+          }
+          if (!okMk) {
+            continue;
+          }
+        }
+        if (ev.rules.yearMin != null && sp.value.year > 0 && sp.value.year < ev.rules.yearMin) {
+          continue;
+        }
+        if (ev.rules.yearMax != null && sp.value.year > 0 && sp.value.year > ev.rules.yearMax) {
+          continue;
+        }
+        if (ev.rules.roadOnly == true && sp.value.category >= 2) {
+          continue;
+        }
+        if (ev.rules.raceOnly == true && sp.value.category < 2) {
+          continue;
+        }
+        pool.push(id);
+      }
+    }
+
+    // Fallback to relaxed PP pool if strict filter returned fewer than 3 cars
+    if (pool.length < 3 && all.ok) {
+      for (const id of all.value) {
+        const sp = carSpec(id);
+        if (!sp.ok) {
+          continue;
+        }
+        const pp = computeStockPP(sp.value);
+        if (pp >= minPP - 40 && pp <= maxPP + 40) {
+          pool.push(id);
+        }
+        if (pool.length >= 24) {
+          break;
+        }
+      }
+    }
+
+    const fallback: string[] = ["civic_r_97", "s2000_99", "rx7_rs_00"];
+    for (let i = 0; i < 3; i++) {
+      if (pool.length > 0) {
+        const idx: int = random(0, pool.length - 1);
+        chosen.push(pool[idx]);
+      } else {
+        chosen.push(fallback[i]);
+      }
+    }
+  }
+
+  const out: OpponentSpec[] = [];
+  const delays = round.opponentDelays ?? [];
+  for (let i = 0; i < chosen.length && i < 3; i++) {
+    let skill: int = skillBase + (2 - i) * 3;
+    if (skill < 30) {
+      skill = 30;
+    }
+    if (skill > 100) {
+      skill = 100;
+    }
+    const delaySec: int = i < delays.length ? delays[i] : 0;
+    out.push({
+      carId: chosen[i],
+      aiSkill: skill,
+      startDelaySeconds: delaySec > 0 ? delaySec : undefined,
+      colour: i % 3,
+      setup: ev.rules.rallySurface == null ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
+    });
+  }
+  return out;
+}
+
+function defaultSkillForHall(hall: string): int {
+  switch (hall) {
+    case "beginner":
+      return 48;
+    case "amateur":
+      return 64;
+    case "pro":
+      return 78;
+    case "extreme":
+      return 88;
+    case "endurance":
+      return 82;
+    case "rally":
+      return 74;
+    default:
+      return 70;
+  }
+}
+
+export function scaledPrizes(basePrize: int): int[] {
+  const bonusPct: int = getLicencePayoutBonusPct();
+  const mult: float = (100 + bonusPct).toFloat() / 100.0;
+  const p1: int = Math.round(basePrize.toFloat() * mult);
+  const p2: int = Math.round(p1.toFloat() * 0.6);
+  const p3: int = Math.round(p1.toFloat() * 0.35);
+  const p4: int = Math.round(p1.toFloat() * 0.15);
+  return [p1, p2, p3, p4];
+}
+
+export function applySceneForActiveRace(): void {
+  if (!careerState.settings.enableAtmosphere || activeLaunchMood == "day") {
+    return;
+  }
+  const preset = SCENE_MOODS[activeLaunchMood];
+  if (preset != null) {
+    setScene(preset);
+  }
+}
+
+export function clearSceneAfterRace(): void {
+  activeLaunchMood = "day";
+  resetScene();
+}
+
+export function handleVanillaRaceNerf(prize: int): void {
+  if (!careerState.settings.nerfVanillaPayouts || prize <= 0) {
+    return;
+  }
+  const scaled: int = Math.round(prize.toFloat() * VANILLA_NERF_KEEP_PCT.toFloat() / 100.0);
+  const keep: int = scaled > 100 ? scaled : 100;
+  const deduct: int = prize - keep;
+  if (deduct > 0) {
+    addCredits(-deduct);
+    setPendingTicker(text("nerfNotice"));
+  }
+}
+
+// Launch a single round (Dual Entry: Single Race, Mission, Time Attack, Speed Trial, or Bounty).
+export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string) => void): void {
+  if (roundIndex < 0 || roundIndex >= ev.rounds.length) {
+    onError("Invalid round index.");
+    return;
+  }
+  const round = ev.rounds[roundIndex];
+
+  let playerCar: string = "";
+  if (ev.loanerCar != null && ev.loanerCar != "") {
+    playerCar = ev.loanerCar;
+  } else {
+    const cur = currentCar();
+    if (!cur.ok || cur.value.carId == "") {
+      onError("Select a car in Single Player / Garage first!");
+      return;
+    }
+    playerCar = cur.value.carId;
+    const check = checkCarEligibility(playerCar, ev.rules);
+    if (!check.eligible) {
+      onError(check.reasons.join(" | "));
+      return;
+    }
+  }
+
+  activeLaunchMood = round.mood ?? "day";
+  activeLaunchCarId = ev.loanerCar != null ? "" : playerCar;
+  modLaunchActive = true;
+
+  const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar);
+  const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(playerCar);
+
+  // Challenge-based Special Events & Bounties (Time Attack / Speed Trial)
+  if (round.goalKind != null && round.goalValue != null) {
+    const res = launchChallenge({
+      courseId: round.course,
+      carId: isLoaner ? ev.loanerCar : undefined,
+      goal: { kind: round.goalKind, value: round.goalValue },
+      laps: round.laps,
+      text: ev.note ?? ev.name,
+      playerSetup,
+      physics: playerPhysics ?? undefined,
+      onEnd: (result: RaceResult): void => onSingleFinished(ev, round, result, true),
+    });
+    if (!res.ok) {
+      modLaunchActive = false;
+      onError(res.message);
+      return;
+    }
+    closePage();
+    return;
+  }
+
+  // Standard or Mission Race
+  const opponents = buildOpponentsForEvent(ev, round);
+  const prizes = scaledPrizes(ev.basePrize);
+  const res = launchRace({
+    courseId: round.course,
+    laps: round.laps,
+    opponents,
+    prizes,
+    playerCarId: isLoaner ? ev.loanerCar : undefined,
+    startType: round.startType ?? "grid",
+    playerStartDelaySeconds: round.playerDelaySec,
+    playerSetup,
+    physics: playerPhysics ?? undefined,
+    onEnd: (result: RaceResult): void => onSingleFinished(ev, round, result, false),
+  });
+  if (!res.ok) {
+    modLaunchActive = false;
+    onError(res.message);
+    return;
+  }
+  closePage();
+}
+
+function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, manualPayout: boolean): void {
+  modLaunchActive = false;
+  clearRaceTuning();
+  clearSceneAfterRace();
+
+  careerState.totalCareerRaces = careerState.totalCareerRaces + 1;
+  const won: boolean = manualPayout ? result.finished : (result.finished && result.position == 1);
+
+  if (result.finished) {
+    const pos: int = manualPayout ? 1 : result.position;
+    recordRoundFinish(ev.id, round.id, pos);
+    if (manualPayout) {
+      const prizes = scaledPrizes(ev.basePrize);
+      addCredits(prizes[0]);
+      careerState.totalCareerEarned = careerState.totalCareerEarned + prizes[0];
+    } else if (pos >= 1 && pos <= 4) {
+      const prizes = scaledPrizes(ev.basePrize);
+      careerState.totalCareerEarned = careerState.totalCareerEarned + prizes[pos - 1];
+    }
+  }
+
+  if (won) {
+    careerState.totalCareerWins = careerState.totalCareerWins + 1;
+
+    // Weekly Bounties grant bonus Vouchers!
+    if (ev.hall == "bounty") {
+      if (careerState.bountyClaimed[ev.id] != true) {
+        careerState.bountyClaimed[ev.id] = true;
+        if (ev.id.includes("bounty_ta")) {
+          careerState.vouchersWanted = careerState.vouchersWanted + 1;
+          setPendingTicker(`Weekly Time Attack cleared! +1 Free Wanted Car Voucher!`);
+        } else {
+          careerState.vouchersTuning = careerState.vouchersTuning + 1;
+          setPendingTicker(`Weekly Underdog Bounty won! +1 Free Tuning Part Voucher!`);
+        }
+      }
+    }
+
+    // Single-round events (Endurance, Missions, Time Attacks, Valencia GP) award their event prize immediately
+    if (ev.rounds.length == 1) {
+      awardEventCompletionPrize(ev);
+    } else {
+      setPendingTicker(`Won ${ev.name} (${round.course})!`);
+    }
+  }
+
+  saveCareer();
+  checkAndAwardLicenceBonuses();
+}
+
+// =========================================================================
+// DUAL-ENTRY FULL CHAMPIONSHIP RUNNER
+// =========================================================================
+export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => void): void {
+  let playerCar: string = "";
+  if (ev.loanerCar != null && ev.loanerCar != "") {
+    playerCar = ev.loanerCar;
+  } else {
+    const cur = currentCar();
+    if (!cur.ok || cur.value.carId == "") {
+      onError("Select an eligible car in your Garage first!");
+      return;
+    }
+    playerCar = cur.value.carId;
+    const check = checkCarEligibility(playerCar, ev.rules);
+    if (!check.eligible) {
+      onError(check.reasons.join(" | "));
+      return;
+    }
+  }
+
+  const firstGrid = buildOpponentsForEvent(ev, ev.rounds[0]);
+  const aiCars: string[] = [];
+  for (const opp of firstGrid) {
+    aiCars.push(opp.carId);
+  }
+
+  activeChamp = {
+    eventId: ev.id,
+    carId: playerCar,
+    roundIndex: 0,
+    playerPoints: 0,
+    aiPoints: [0, 0, 0],
+    aiCars,
+    finished: false,
+  };
+  saveActiveChamp();
+  launchNextChampionshipRound(onError);
+}
+
+export function launchNextChampionshipRound(onError: (msg: string) => void): void {
+  if (activeChamp == null) {
+    onError("No active championship.");
+    return;
+  }
+  const ev = findEventById(activeChamp.eventId);
+  if (ev == null || activeChamp.roundIndex >= ev.rounds.length) {
+    activeChamp = null;
+    saveActiveChamp();
+    onError("Championship already completed.");
+    return;
+  }
+
+  const round = ev.rounds[activeChamp.roundIndex];
+  const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
+  if (!isLoaner) {
+    const check = checkCarEligibility(activeChamp.carId, ev.rules);
+    if (!check.eligible) {
+      onError(`Car ineligible: ${check.reasons.join(" | ")}`);
+      return;
+    }
+  }
+
+  activeLaunchMood = round.mood ?? "day";
+  activeLaunchCarId = isLoaner ? "" : activeChamp.carId;
+  modLaunchActive = true;
+
+  const opponents = buildOpponentsForEvent(ev, round, activeChamp.aiCars);
+  const prizes = scaledPrizes(ev.basePrize);
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId);
+  const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(activeChamp.carId);
+
+  const res = launchRace({
+    courseId: round.course,
+    laps: round.laps,
+    opponents,
+    prizes,
+    playerCarId: isLoaner ? ev.loanerCar : undefined,
+    startType: round.startType ?? "grid",
+    playerStartDelaySeconds: round.playerDelaySec,
+    playerSetup,
+    physics: playerPhysics ?? undefined,
+    onEnd: (result: RaceResult): void => onChampionshipRoundFinished(ev, round, result),
+  });
+  if (!res.ok) {
+    modLaunchActive = false;
+    onError(res.message);
+    return;
+  }
+  closePage();
+}
+
+function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: RaceResult): void {
+  modLaunchActive = false;
+  clearRaceTuning();
+  clearSceneAfterRace();
+
+  if (activeChamp == null || activeChamp.eventId != ev.id) {
+    return;
+  }
+  if (!result.finished) {
+    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex + 1} retired. Resume anytime from Career Mode.`);
+    pendingOpenChampMenu = true;
+    return;
+  }
+
+  careerState.totalCareerRaces = careerState.totalCareerRaces + 1;
+  recordRoundFinish(ev.id, round.id, result.position);
+  if (result.position == 1) {
+    careerState.totalCareerWins = careerState.totalCareerWins + 1;
+  }
+
+  // Score points from result.order (0 = player, 1..3 = AI)
+  for (let place = 0; place < result.order.length && place < CHAMP_POINTS.length; place++) {
+    const slot: int = result.order[place];
+    const pts: int = CHAMP_POINTS[place];
+    if (slot == 0) {
+      activeChamp.playerPoints = activeChamp.playerPoints + pts;
+    } else if (slot >= 1 && slot <= 3) {
+      activeChamp.aiPoints[slot - 1] = activeChamp.aiPoints[slot - 1] + pts;
+    }
+  }
+
+  activeChamp.roundIndex = activeChamp.roundIndex + 1;
+  if (activeChamp.roundIndex >= ev.rounds.length) {
+    // Championship complete! Check if player finished 1st overall
+    let bestAi: int = 0;
+    for (const p of activeChamp.aiPoints) {
+      if (p > bestAi) {
+        bestAi = p;
+      }
+    }
+    const wonChamp: boolean = activeChamp.playerPoints >= bestAi;
+    activeChamp.finished = true;
+    if (wonChamp) {
+      if (ev.champBonus > 0) {
+        const bonus = scaledPrizes(ev.champBonus)[0];
+        addCredits(bonus);
+        careerState.totalCareerEarned = careerState.totalCareerEarned + bonus;
+      }
+      awardEventCompletionPrize(ev);
+    } else {
+      setPendingTicker(`${ev.name} finished (${activeChamp.playerPoints} pts vs ${bestAi} pts).`);
+    }
+    activeChamp = null;
+  } else {
+    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex}/${ev.rounds.length} complete (${activeChamp.playerPoints} pts)!`);
+    pendingOpenChampMenu = true;
+  }
+
+  saveActiveChamp();
+  saveCareer();
+  checkAndAwardLicenceBonuses();
+}
+
+function awardEventCompletionPrize(ev: EventDef): void {
+  careerState.eventWins[ev.id] = (careerState.eventWins[ev.id] ?? 0) + 1;
+
+  if (ev.prizeMode == "roulette" && ev.roulette != null && ev.roulette.length >= 2) {
+    pendingRoulette = {
+      eventId: ev.id,
+      eventName: ev.name,
+      cars: ev.roulette,
+    };
+    setPendingTicker(`CHAMPION! ${ev.name} won - Prize Car Roulette ready!`);
+    return;
+  }
+
+  if (ev.prizeCar != null && ev.prizeCar != "") {
+    if (careerState.prizesClaimed[ev.id] != true) {
+      careerState.prizesClaimed[ev.id] = true;
+      const given = giveCar(ev.prizeCar, 0);
+      if (given.ok) {
+        careerState.prizeVault.push(ev.prizeCar);
+        const sp = carSpec(ev.prizeCar);
+        const cname = sp.ok ? sp.value.name : ev.prizeCar;
+        setPendingTicker(`CHAMPION! ${ev.name} won! Prize Car added: ${cname}`);
+      } else {
+        setPendingTicker(`CHAMPION! ${ev.name} won! (Garage full for prize car)`);
+      }
+    } else {
+      setPendingTicker(`CHAMPION! ${ev.name} won again! (Once-only prize car already claimed)`);
+    }
+    return;
+  }
+
+  setPendingTicker(`CHAMPION! ${ev.name} cleared!`);
+}
+
+// =========================================================================
+// GT3-STYLE 4-CAR PRIZE ROULETTE PAGE
+// =========================================================================
+export function checkAndOpenPendingPostRaceUi(openChampCallback: () => void): void {
+  if (pendingRoulette != null) {
+    const r = pendingRoulette;
+    pendingRoulette = null;
+    openPrizeRoulettePage(r);
+    return;
+  }
+  if (pendingOpenChampMenu && activeChamp != null) {
+    pendingOpenChampMenu = false;
+    openChampCallback();
+  }
+}
+
+function openPrizeRoulettePage(req: PendingRoulette): void {
+  const winIdx: int = random(0, req.cars.length - 1);
+  const totalSteps: int = 16 + winIdx;
+  let step: int = 0;
+  let elapsedMs: float = 0.0;
+  let finished: boolean = false;
+  let pageId: string = "";
+
+  const carNames: string[] = [];
+  for (const cid of req.cars) {
+    const sp = carSpec(cid);
+    carNames.push(sp.ok ? sp.value.name : cid);
+  }
+
+  const rowsFor = (highlight: int): string[][] => {
+    const rows: string[][] = [];
+    for (let i = 0; i < carNames.length; i++) {
+      rows.push([`#${i + 1}`, carNames[i], i == highlight ? (finished ? "WINNER!" : "<<<") : ""]);
+    }
+    return rows;
+  };
+
+  const opened = openPage({
+    title: "GT3 Prize Car Roulette",
+    subtitle: req.eventName,
+    background: "menu",
+    help: "Spinning the 4-car championship roulette...",
+    items: [
+      { kind: "heading", text: `Champion Reward: ${req.eventName}` },
+      { kind: "cars", id: "cars_preview", cars: req.cars, onPress: (): void => {} },
+      { kind: "table", id: "roulette_table", head: ["Slot", "Prize Car", "Status"], rows: rowsFor(0), marked: 0 },
+      {
+        kind: "button",
+        id: "claim",
+        text: "Spinning...",
+        value: "",
+        disabled: true,
+        onPress: (): void => {
+          closePage(pageId);
+        },
+      },
+    ],
+    onFrame: (frame: PageFrame): void => {
+      if (finished) {
+        return;
+      }
+      elapsedMs = elapsedMs + frame.deltaMs;
+      const intervalMs: float = 85.0 + (step.toFloat() * 18.0);
+      if (elapsedMs < intervalMs) {
+        return;
+      }
+      elapsedMs = 0.0;
+      step++;
+      const cur: int = step % req.cars.length;
+      if (step >= totalSteps) {
+        finished = true;
+        const wonId = req.cars[winIdx];
+        const wonName = carNames[winIdx];
+        const given = giveCar(wonId, 0);
+        if (given.ok) {
+          careerState.prizeVault.push(wonId);
+          saveCareer();
+        }
+        playSound("coin", 0.95);
+        updatePage(pageId, {
+          help: given.ok ? `${wonName} added to your garage!` : `Won ${wonName} (garage full).`,
+          items: [
+            { id: "roulette_table", rows: rowsFor(winIdx), marked: winIdx },
+            { id: "claim", text: `Claimed: ${wonName}`, value: "Continue", disabled: false },
+          ],
+        });
+      } else {
+        playSound("cursor", 0.65);
+        updatePage(pageId, {
+          items: [{ id: "roulette_table", rows: rowsFor(cur), marked: cur }],
+        });
+      }
+    },
+  });
+  if (opened.ok) {
+    pageId = opened.value;
+  }
+}
+
+export function abandonActiveChampionship(): void {
+  activeChamp = null;
+  saveActiveChamp();
+  ask({ title: "Championship Abandoned", text: "Your active championship series was cleared. Round trophies stay saved." });
+}

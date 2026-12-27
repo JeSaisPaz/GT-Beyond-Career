@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 68">
+<defs>
+  <linearGradient id="c_hall_amateur" x1="12" y1="4" x2="68" y2="62" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#f4f6f8"/>
+    <stop offset="0.22" stop-color="#b5bdc5"/>
+    <stop offset="0.46" stop-color="#e3e7eb"/>
+    <stop offset="0.72" stop-color="#7c858e"/>
+    <stop offset="1" stop-color="#485058"/>
+  </linearGradient>
+  <linearGradient id="i_hall_amateur" x1="18" y1="8" x2="62" y2="58" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#525a63"/>
+    <stop offset="0.5" stop-color="#cfd5db"/>
+    <stop offset="1" stop-color="#eef1f4"/>
+  </linearGradient>
+  <radialGradient id="d_hall_amateur" cx="40" cy="22" r="32" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#3c444e"/>
+    <stop offset="0.58" stop-color="#171b21"/>
+    <stop offset="1" stop-color="#090b0e"/>
+  </radialGradient>
+  <linearGradient id="a_hall_amateur" x1="22" y1="14" x2="58" y2="54" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#8fd2ff"/>
+    <stop offset="0.48" stop-color="#2277e0"/>
+    <stop offset="1" stop-color="#0a3375"/>
+  </linearGradient>
+  <radialGradient id="g_hall_amateur" cx="40" cy="34" r="24" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#3399ff" stop-opacity="0.34"/>
+    <stop offset="1" stop-color="#3399ff" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="b_hall_amateur" x1="0" y1="53" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#8b949d"/>
+    <stop offset="0.42" stop-color="#e1e5e9"/>
+    <stop offset="1" stop-color="#4e565e"/>
+  </linearGradient>
+</defs>
+<ellipse cx="40" cy="63" rx="27" ry="3.5" fill="#000" fill-opacity="0.46"/>
+<path d="M21 63C21 59.8 25 58.6 29 57.2L31 52H49L51 57.2C55 58.6 59 59.8 59 63Z" fill="url(#b_hall_amateur)" stroke="#20252b" stroke-width="0.9"/>
+<rect x="10.5" y="4.5" width="59" height="53" rx="14" fill="url(#c_hall_amateur)" stroke="#20252b" stroke-width="1"/>
+<rect x="14.5" y="8.5" width="51" height="45" rx="10.5" fill="url(#i_hall_amateur)"/>
+<rect x="16" y="10" width="48" height="42" rx="9.2" fill="url(#d_hall_amateur)" stroke="#0b0d11" stroke-width="0.7"/>
+<rect x="16" y="10" width="48" height="42" rx="9.2" fill="url(#g_hall_amateur)"/>
+
+      <path d="M40 16L54 22V33C54 41.2 47.6 46.4 40 49C32.4 46.4 26 41.2 26 33V22Z" fill="url(#a_hall_amateur)" stroke="#d8f0ff" stroke-width="1"/>
+      <path d="M35 20V46M45 20V46" stroke="#fff" stroke-width="2.6" stroke-opacity="0.9"/>
+      <polygon points="40,26 42,30 46.5,30.6 43.2,33.7 44,38 40,35.9 36,38 36.8,33.7 33.5,30.6 38,30" fill="#ffe37a"/>
+    
+<path d="M18.5 23C22 14.5 31 11.5 40 11.5C49 11.5 57.5 14.2 61.5 22C52 17.4 29 17.6 18.5 23Z" fill="#fff" fill-opacity="0.16"/>
+<path d="M16 14C19.5 8 27 6.2 38 6.2" fill="none" stroke="#fff" stroke-opacity="0.82" stroke-width="1.1" stroke-linecap="round"/>
+</svg>
