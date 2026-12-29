@@ -21,7 +21,7 @@ const KEY_WANTED: string = "wanted_v1";
 const KEY_CHAMP: string = "active_champ_v1";
 
 export let careerState: CareerSave = defaultCareerSave();
-export let tuneStore: { [carId: string]: CarTuneState } = {};
+export let tuneStore: { [key: string]: CarTuneState } = {}; // by model and colour, "s2000_99:3" (garage.ts)
 export let usedLotState: UsedLotState = { day: 0, listings: [] };
 export let wantedState: WantedState = {
   active: false,
@@ -46,6 +46,9 @@ export function defaultCareerSave(): CareerSave {
     licenceClaimed: {},
     bountyClaimed: {},
     prizeVault: [],
+    owedCars: [],
+    roulettes: [],
+    colourDriven: {},
     vouchersWanted: 0,
     vouchersTuning: 0,
     totalCareerRaces: 0,
@@ -75,8 +78,6 @@ export function defaultTuneForCar(carId: string): CarTuneState {
   const baseTire: TireGrade = spec.ok
     ? defaultTireForCategory(spec.value.category, spec.value.powerPs)
     : "S1";
-  const stats = statistics();
-  const kmNow: float = stats.ok ? stats.value.kilometres : 0.0;
   return {
     owned: [`tire_${baseTire}`],
     ecu: false,
@@ -90,22 +91,17 @@ export function defaultTuneForCar(carId: string): CarTuneState {
     suspension: 0,
     nos: false,
     tire: baseTire,
-    oilFreshKm: kmNow - 350.0, // starts stock (not fresh +5% until first oil change)
-    chassisKm: kmNow,
+    km: 0.0,
+    oilFreshKm: -350.0, // starts stock (not fresh +5% until first oil change)
+    chassisKm: 0.0,
     rideHeight: 0,
     downforceAdd: 0,
     traction: 1,
   };
 }
 
-export function getCarTune(carId: string): CarTuneState {
-  const existing = tuneStore[carId];
-  if (existing != null) {
-    return existing;
-  }
-  const fresh = defaultTuneForCar(carId);
-  tuneStore[carId] = fresh;
-  return fresh;
+export function setTuneStore(next: { [key: string]: CarTuneState }): void {
+  tuneStore = next;
 }
 
 // The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
@@ -173,7 +169,7 @@ export function loadAllState(): void {
 
   const savedTunes = getObject(KEY_TUNES);
   if (savedTunes.ok) {
-    tuneStore = savedTunes.value as { [carId: string]: CarTuneState };
+    tuneStore = savedTunes.value as { [key: string]: CarTuneState };
   } else {
     tuneStore = {};
   }

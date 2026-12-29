@@ -11,6 +11,7 @@ const ORDER = [
   'src/types.ts',
   'src/constants.ts',
   'src/state.ts',
+  'src/garage.ts',
   'src/pp.ts',
   'src/licences.ts',
   'src/tuning.ts',

@@ -11,8 +11,9 @@ import { push, resetPhysics, setPhysics } from "gtts:physics";
 import type { PhysicsSpec } from "gtts:physics";
 import { playSound } from "gtts:sound";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
-import { currentOdometerKm, evaluateCarPerf } from "./pp";
-import { careerState, drivenCar, getCarTune, saveCareer, saveTunes } from "./state";
+import { drivenColour, drivesOnTrack, getCarTune } from "./garage";
+import { evaluateCarPerf } from "./pp";
+import { careerState, drivenCar, saveCareer, saveTunes } from "./state";
 import type { CarTuneState, TuningPartDef } from "./types";
 
 const NOS_HUD_ID: string = "gtbc_nos";
@@ -148,7 +149,7 @@ export function performOilChange(carId: string): string {
     return paid.message;
   }
   const tune = getCarTune(carId);
-  tune.oilFreshKm = currentOdometerKm();
+  tune.oilFreshKm = tune.km;
   saveTunes();
   playSound("coin", 0.8);
   return "Oil changed! Engine power boosted +5% for the next 300 km.";
@@ -165,7 +166,7 @@ export function performChassisRefresh(carId: string): string {
     return paid.message;
   }
   const tune = getCarTune(carId);
-  tune.chassisKm = currentOdometerKm();
+  tune.chassisKm = tune.km;
   saveTunes();
   playSound("coin", 0.8);
   return "Chassis rigidity restored to 100% factory stiffness!";
@@ -211,8 +212,8 @@ export function buildPlayerPhysicsForCar(carId: string): PhysicsSpec | nil {
 
 export function syncNativeGarageSetup(carId: string): void {
   const tune = getCarTune(carId);
-  // Best-effort sync to colour 0 favourite so native Single Player also uses chosen tires.
-  setSetup(carId, 0, {
+  // Best-effort sync to the car's favourite so native Single Player also uses chosen tires.
+  setSetup(carId, drivenColour(carId), {
     tyresFront: tune.tire,
     tyresRear: tune.tire,
     traction: tune.traction,
@@ -245,7 +246,8 @@ export function prepareRaceTuning(overrideCarId: string): void {
   lastDrawnPct = -1;
   hide(NOS_HUD_ID);
 
-  if (carId == "") {
+  // Nothing of the player's car goes onto one the game or an event lends.
+  if (carId == "" || !drivesOnTrack(carId)) {
     return;
   }
   const tune = getCarTune(carId);

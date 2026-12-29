@@ -1,16 +1,17 @@
 // Career Race, Dual-Entry Championship, Driving Mission, Dynamic AI Grid, Scene Atmosphere, and GT3 Prize Roulette runner.
 import { addCredits } from "gtts:career";
-import { carSpec, cars, colours, giveCar } from "gtts:cars";
+import { carSpec, cars, colours, selectCar } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
 import { courses, launchChallenge, launchRace } from "gtts:gameplay";
 import type { OpponentSpec, RaceResult } from "gtts:gameplay";
 import { resetScene, setScene } from "gtts:scene";
 import { playSound } from "gtts:sound";
 import { formatCredits, random } from "gtts:time";
-import { ask, closePage, openPage, text, updatePage } from "gtts:ui";
+import { ask, closePage, notify, openPage, text, updatePage } from "gtts:ui";
 import type { PageFrame } from "gtts:ui";
 import { findEventById } from "./catalog";
 import { SCENE_MOODS, VANILLA_NERF_KEEP_PCT } from "./constants";
+import { awardCar } from "./garage";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct } from "./licences";
 import { checkCarEligibility, computeStockPP, isMaker } from "./pp";
 import {
@@ -24,7 +25,7 @@ import {
   setPendingTicker,
 } from "./state";
 import { buildPlayerPhysicsForCar, buildPlayerSetupForCar, clearRaceTuning, prepareRaceTuning } from "./tuning";
-import type { EntryRules, EventDef, RoundDef, SceneMood } from "./types";
+import type { EntryRules, EventDef, RoundDef, SceneMood, WonRoulette } from "./types";
 
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
 const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
@@ -46,13 +47,6 @@ export let activeLaunchCarId: string = "";
 export let modLaunchActive: boolean = false;
 let backFromRace: boolean = false; // the next visit to the main menu returns to the hall
 
-interface PendingRoulette {
-  eventId: string;
-  eventName: string;
-  cars: string[];
-}
-
-let pendingRoulette: PendingRoulette | nil = null;
 let pendingOpenChampMenu: boolean = false;
 
 // Build 3 balanced, authentic AI opponents for an event using live SpecDB filtering.
@@ -434,6 +428,12 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
   const round = ev.rounds[activeChamp.roundIndex];
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   if (!isLoaner) {
+    // The series goes on in the car it was begun with, whatever the player has driven since.
+    const taken = selectCar(activeChamp.carId);
+    if (!taken.ok) {
+      onError(taken.message);
+      return;
+    }
     const check = checkCarEligibility(activeChamp.carId, ev.rules);
     if (!check.eligible) {
       onError(`Car ineligible: ${check.reasons.join(" | ")}`);
@@ -543,11 +543,7 @@ function awardEventCompletionPrize(ev: EventDef): void {
   careerState.eventWins[ev.id] = (careerState.eventWins[ev.id] ?? 0) + 1;
 
   if (ev.prizeMode == "roulette" && ev.roulette != null && ev.roulette.length >= 2) {
-    pendingRoulette = {
-      eventId: ev.id,
-      eventName: ev.name,
-      cars: ev.roulette,
-    };
+    careerState.roulettes.push({ eventId: ev.id, win: random(0, ev.roulette.length - 1) });
     setPendingTicker(`CHAMPION! ${ev.name} won - Prize Car Roulette ready!`);
     return;
   }
@@ -555,14 +551,12 @@ function awardEventCompletionPrize(ev: EventDef): void {
   if (ev.prizeCar != null && ev.prizeCar != "") {
     if (careerState.prizesClaimed[ev.id] != true) {
       careerState.prizesClaimed[ev.id] = true;
-      const given = giveCar(ev.prizeCar, 0);
-      if (given.ok) {
-        careerState.prizeVault.push(ev.prizeCar);
-        const sp = carSpec(ev.prizeCar);
-        const cname = sp.ok ? sp.value.name : ev.prizeCar;
+      const sp = carSpec(ev.prizeCar);
+      const cname = sp.ok ? sp.value.name : ev.prizeCar;
+      if (awardCar(ev.prizeCar)) {
         setPendingTicker(`CHAMPION! ${ev.name} won! Prize Car added: ${cname}`);
       } else {
-        setPendingTicker(`CHAMPION! ${ev.name} won! (Garage full for prize car)`);
+        setPendingTicker(`CHAMPION! ${ev.name} won! ${text("prizeWaits", [cname])}`);
       }
     } else {
       setPendingTicker(`CHAMPION! ${ev.name} won again! (Once-only prize car already claimed)`);
@@ -581,10 +575,7 @@ export function checkAndOpenPendingPostRaceUi(openHallCallback: () => void, open
     backFromRace = false;
     openHallCallback();
   }
-  if (pendingRoulette != null) {
-    const r = pendingRoulette;
-    pendingRoulette = null;
-    openPrizeRoulettePage(r);
+  if (openNextRoulette()) {
     return;
   }
   if (pendingOpenChampMenu && activeChamp != null) {
@@ -593,8 +584,31 @@ export function checkAndOpenPendingPostRaceUi(openHallCallback: () => void, open
   }
 }
 
-function openPrizeRoulettePage(req: PendingRoulette): void {
-  const winIdx: int = random(0, req.cars.length - 1);
+// Opens the wheel of the roulette won first, if there is one. It stays in the save until its car is handed over.
+function openNextRoulette(): boolean {
+  while (careerState.roulettes.length > 0) {
+    const won = careerState.roulettes[0];
+    const ev = findEventById(won.eventId);
+    if (ev != null && ev.roulette != null && ev.roulette.length > 0) {
+      openPrizeRoulettePage(won, ev.name, ev.roulette);
+      return true;
+    }
+    careerState.roulettes.shift(); // an event this version no longer has
+    saveCareer();
+  }
+  return false;
+}
+
+// Hands over the car of the roulette won first, which is the one on the page. Whether it is in the garage now.
+function settleRoulette(carId: string): boolean {
+  careerState.roulettes.shift();
+  const given: boolean = awardCar(carId);
+  saveCareer();
+  return given;
+}
+
+function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string[]): void {
+  const winIdx: int = won.win % cars.length;
   const totalSteps: int = 16 + winIdx;
   let step: int = 0;
   let elapsedMs: float = 0.0;
@@ -602,7 +616,7 @@ function openPrizeRoulettePage(req: PendingRoulette): void {
   let pageId: string = "";
 
   const carNames: string[] = [];
-  for (const cid of req.cars) {
+  for (const cid of cars) {
     const sp = carSpec(cid);
     carNames.push(sp.ok ? sp.value.name : cid);
   }
@@ -617,12 +631,12 @@ function openPrizeRoulettePage(req: PendingRoulette): void {
 
   const opened = openPage({
     title: "GT3 Prize Car Roulette",
-    subtitle: req.eventName,
+    subtitle: eventName,
     background: "menu",
     help: "Spinning the 4-car championship roulette...",
     items: [
-      { kind: "heading", text: `Champion Reward: ${req.eventName}` },
-      { kind: "cars", id: "cars_preview", cars: req.cars, onPress: (): void => {} },
+      { kind: "heading", text: `Champion Reward: ${eventName}` },
+      { kind: "cars", id: "cars_preview", cars: cars, onPress: (): void => {} },
       { kind: "table", id: "roulette_table", head: ["Slot", "Prize Car", "Status"], rows: rowsFor(0), marked: 0 },
       {
         kind: "button",
@@ -635,6 +649,15 @@ function openPrizeRoulettePage(req: PendingRoulette): void {
         },
       },
     ],
+    // Left before the wheel stood still: the car is the player's all the same.
+    onClose: (): void => {
+      if (!finished) {
+        finished = true;
+        const name = carNames[winIdx];
+        notify(text(settleRoulette(cars[winIdx]) ? "rouletteWon" : "prizeWaits", [name]));
+      }
+      openNextRoulette();
+    },
     onFrame: (frame: PageFrame): void => {
       if (finished) {
         return;
@@ -646,19 +669,15 @@ function openPrizeRoulettePage(req: PendingRoulette): void {
       }
       elapsedMs = 0.0;
       step++;
-      const cur: int = step % req.cars.length;
+      const cur: int = step % cars.length;
       if (step >= totalSteps) {
         finished = true;
-        const wonId = req.cars[winIdx];
+        const wonId = cars[winIdx];
         const wonName = carNames[winIdx];
-        const given = giveCar(wonId, 0);
-        if (given.ok) {
-          careerState.prizeVault.push(wonId);
-          saveCareer();
-        }
+        const given: boolean = settleRoulette(wonId);
         playSound("coin", 0.95);
         updatePage(pageId, {
-          help: given.ok ? `${wonName} added to your garage!` : `Won ${wonName} (garage full).`,
+          help: given ? `${wonName} added to your garage!` : text("prizeWaits", [wonName]),
           items: [
             { id: "roulette_table", rows: rowsFor(winIdx), marked: winIdx },
             { id: "claim", text: `Claimed: ${wonName}`, value: "Continue", disabled: false },

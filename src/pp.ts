@@ -1,9 +1,8 @@
 // Deterministic GT5/GT6-style Performance Points (PP) calculator and event eligibility validator.
-import { statistics } from "gtts:career";
 import { carSpec, makers } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
 import { TIRE_LABELS, TIRE_SHORT, TUNING_PARTS, tireRank } from "./constants";
-import { getCarTune } from "./state";
+import { getCarTune } from "./garage";
 import type { CarTuneState, EntryRules, TireGrade } from "./types";
 
 export interface CarPerfSummary {
@@ -32,11 +31,6 @@ export interface EligibilityResult {
   readonly eligible: boolean;
   readonly reasons: string[];
   readonly perf: CarPerfSummary | nil;
-}
-
-export function currentOdometerKm(): float {
-  const stats = statistics();
-  return stats.ok ? stats.value.kilometres : 0.0;
 }
 
 export function inferBasePower(spec: CarSpec): int {
@@ -77,8 +71,8 @@ export function inferBaseMass(spec: CarSpec): int {
   return 1250;
 }
 
-export function oilFactorFor(tune: CarTuneState, kmNow: float): float {
-  const since: float = kmNow - tune.oilFreshKm;
+export function oilFactorFor(tune: CarTuneState): float {
+  const since: float = tune.km - tune.oilFreshKm;
   if (since < 0.0) {
     return 1.05;
   }
@@ -107,8 +101,8 @@ export function oilStatusText(factor: float): string {
   return "Worn (-6% HP)";
 }
 
-export function chassisFactorFor(tune: CarTuneState, kmNow: float): float {
-  const since: float = kmNow - tune.chassisKm;
+export function chassisFactorFor(tune: CarTuneState): float {
+  const since: float = tune.km - tune.chassisKm;
   if (since <= 1200.0) {
     return 1.0;
   }
@@ -181,7 +175,6 @@ export function evaluateCarPerf(carId: string): CarPerfSummary | nil {
   }
   const spec = res.value;
   const tune = getCarTune(carId);
-  const kmNow: float = currentOdometerKm();
 
   let powerBonusPct: int = 0;
   let weightDeltaPct: int = 0;
@@ -219,8 +212,8 @@ export function evaluateCarPerf(carId: string): CarPerfSummary | nil {
     }
   }
 
-  const oilFactor: float = oilFactorFor(tune, kmNow);
-  const chassisFactor: float = chassisFactorFor(tune, kmNow);
+  const oilFactor: float = oilFactorFor(tune);
+  const chassisFactor: float = chassisFactorFor(tune);
 
   const powerMult: float = (1.0 + powerBonusPct.toFloat() / 100.0) * oilFactor;
   let weightMult: float = 1.0 + weightDeltaPct.toFloat() / 100.0;

@@ -5,6 +5,7 @@ import { playSound } from "gtts:sound";
 import { formatCredits, random, randomSeed } from "gtts:time";
 import { text } from "gtts:ui";
 import { USED_LOT_SIZE, WANTED_FINDER_FEE } from "./constants";
+import { drivenColour, garageChanged, handOverOwedCars } from "./garage";
 import { computeStockPP } from "./pp";
 import {
   careerState,
@@ -160,6 +161,7 @@ export function buyUsedListing(index: int): string {
     }
     return res.message;
   }
+  garageChanged();
   item.sold = true;
   saveUsedLot();
   playSound("coin", 0.85);
@@ -172,7 +174,7 @@ export interface WantedPreset {
   readonly id: string;
   readonly label: string;
   readonly drivetrain?: string;
-  readonly country?: string;
+  readonly countries?: string[];
   readonly maxPP: int;
   readonly minPP: int;
   readonly maxLengthMm?: int;
@@ -185,8 +187,8 @@ export const WANTED_PRESETS: WantedPreset[] = [
   { id: "fr_sport", label: "FR Sports Coupe (380-460 PP)", drivetrain: "FR", maxPP: 460, minPP: 380 },
   { id: "awd_rally", label: "4WD / Turbo Street (420-520 PP)", drivetrain: "4WD", maxPP: 520, minPP: 420 },
   { id: "mr_exotic", label: "MR Sports / Roadster (400-520 PP)", drivetrain: "MR", maxPP: 520, minPP: 400 },
-  { id: "us_muscle", label: "American Muscle (US, 400-540 PP)", country: "US", maxPP: 540, minPP: 400 },
-  { id: "euro_gt", label: "European GT / Classic (DE/IT/GB/FR)", country: "DE", maxPP: 560, minPP: 400 },
+  { id: "us_muscle", label: "American Muscle (US, 400-540 PP)", countries: ["US"], maxPP: 540, minPP: 400 },
+  { id: "euro_gt", label: "European GT / Classic (DE/IT/GB/FR)", countries: ["DE", "IT", "GB", "FR"], maxPP: 560, minPP: 400 },
   { id: "pickup", label: "Sport Truck / Pickup", maxPP: 500, minPP: 300, nameNeedles: ["ram", "silverado", "lightning", "tacoma", "midget", "sst"] },
 ];
 
@@ -216,7 +218,7 @@ export function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): s
     if (preset.drivetrain != null && sp.value.drivetrain != preset.drivetrain) {
       continue;
     }
-    if (preset.country != null && sp.value.countryCode != preset.country) {
+    if (preset.countries != null && !preset.countries.includes(sp.value.countryCode)) {
       continue;
     }
     if (preset.maxLengthMm != null && (sp.value.lengthMm <= 0 || sp.value.lengthMm > preset.maxLengthMm)) {
@@ -301,6 +303,7 @@ export function claimWantedCar(): string {
     }
     return res.message;
   }
+  garageChanged();
   const sp = carSpec(wantedState.carId);
   const name = sp.ok ? sp.value.name : wantedState.carId;
   wantedState.active = false;
@@ -313,7 +316,7 @@ export function claimWantedCar(): string {
 export function sellCurrentCarWithValue(carId: string): string {
   const sp = carSpec(carId);
   const val: int = sp.ok && sp.value.sellPrice > 0 ? sp.value.sellPrice : 2500;
-  const res = sellCar(carId, 0, val);
+  const res = sellCar(carId, drivenColour(carId), val);
   if (!res.ok) {
     playSound("cancel", 0.7);
     if (res.code == "last_car") {
@@ -321,7 +324,10 @@ export function sellCurrentCarWithValue(carId: string): string {
     }
     return res.message;
   }
+  garageChanged();
   playSound("coin", 0.85);
   const name = sp.ok ? sp.value.name : carId;
-  return `Sold ${name} for ${formatCredits(val)}.`;
+  const come = handOverOwedCars();
+  const more: string = come.length > 0 ? " " + text("prizeCame", [come.join(", ")]) : "";
+  return `Sold ${name} for ${formatCredits(val)}.${more}`;
 }

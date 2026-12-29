@@ -16,6 +16,7 @@ import {
   WANTED_FINDER_FEE,
 } from "./constants";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct, licenceDisplayName, scanLicenceStatus } from "./licences";
+import { chooseColour, colourName, drivenColour, getCarTune, ownedColours } from "./garage";
 import { checkCarEligibility, computeStockPP, evaluateCarPerf, hasCarFor } from "./pp";
 import type { CarPerfSummary } from "./pp";
 import {
@@ -32,7 +33,6 @@ import {
   careerState,
   drivenCar,
   eventPlace,
-  getCarTune,
   saveCareer,
   saveTunes,
   usedLotState,
@@ -497,6 +497,7 @@ export function openUsedCarsPage(): void {
   if (cur.ok && cur.value.carId != "") {
     const curSpec = carSpec(cur.value.carId);
     const val: int = curSpec.ok && curSpec.value.sellPrice > 0 ? curSpec.value.sellPrice : 2500;
+    const paint: string = ownedColours(cur.value.carId).length > 1 ? colourName(cur.value.carId, drivenColour(cur.value.carId)) : "";
     items.push({ kind: "heading", text: "Trade-In / Sell Active Car" });
     items.push({
       kind: "button",
@@ -506,7 +507,7 @@ export function openUsedCarsPage(): void {
       onPress: (): void => {
         ask({
           title: "Sell Car?",
-          text: `Sell ${cur.value.name} for ${formatCredits(val)}?`,
+          text: `Sell ${cur.value.name}${paint == "" ? "" : ` (${paint})`} for ${formatCredits(val)}?`,
           buttons: [text("yes"), text("no")],
           onAnswer: (a: AnswerEvent): void => {
             if (a.button == 0) {
@@ -648,6 +649,24 @@ export function openTuningShopPage(): void {
 
   const items: PageItem[] = [
     { kind: "heading", text: `${perf.name} (${perf.pp} PP)` },
+  ];
+  const paints = ownedColours(carId);
+  if (paints.length > 1) {
+    items.push({
+      kind: "choice",
+      id: "which",
+      text: text("whichCar"),
+      help: text("whichCarHelp"),
+      options: paints.map((colour: int): string => colourName(carId, colour)),
+      index: paints.indexOf(drivenColour(carId)),
+      onChange: (ev): void => {
+        chooseColour(carId, paints[ev.index]);
+        closePage();
+        openTuningShopPage();
+      },
+    });
+  }
+  const rest: PageItem[] = [
     {
       kind: "table",
       id: "perf_tbl",
@@ -733,6 +752,9 @@ export function openTuningShopPage(): void {
       },
     },
   ];
+  for (const item of rest) {
+    items.push(item);
+  }
 
   openPage({
     title: "GT Auto & Tuning Shop",
@@ -818,6 +840,7 @@ export function openProfilePage(): void {
         ["Career Races / Wins", `${careerState.totalCareerRaces} races / ${careerState.totalCareerWins} wins`],
         ["Career Earnings", formatCredits(careerState.totalCareerEarned)],
         ["Licence Payout Bonus", `+${payoutBonus}% on all Career payouts`],
+        ["Prize Cars Waiting for Room", `${careerState.owedCars.length}`],
         ["Reward Vouchers", `${careerState.vouchersWanted} Wanted | ${careerState.vouchersTuning} Free Tuning`],
       ],
     },

@@ -85,7 +85,7 @@ export interface EventDef {
 }
 
 export interface CarTuneState {
-  // Owned flags & equipped levels per carId
+  // Owned flags & equipped levels of one car
   owned: string[];
   ecu: boolean;
   exhaust: int;      // 0..3 (Stock, Sports, Semi-Racing, Racing)
@@ -99,6 +99,7 @@ export interface CarTuneState {
   nos: boolean;      // Nitrous kit equipped
   tire: TireGrade;   // Equipped compound
   // GT Auto maintenance tracked by km driven
+  km: float;         // how far this car has gone (since 0.3.0; before, the whole career's kilometres counted)
   oilFreshKm: float; // km at last oil change; fresh = +5% power for 300km, degrades past 800km
   chassisKm: float;  // km at last rigidity refresh; wears past 1200km
   // Fine setup tweaks
@@ -148,6 +149,12 @@ export interface CareerSettings {
   showNosHud: boolean;
 }
 
+// A prize roulette that is won and not yet spun to its end. `win` is drawn when it is won.
+export interface WonRoulette {
+  eventId: string;
+  win: int;
+}
+
 export interface CareerSave {
   bootstrapped: boolean;
   freshStartDay: int;
@@ -158,7 +165,10 @@ export interface CareerSave {
   prizesClaimed: { [key: string]: boolean };
   licenceClaimed: { [key: string]: boolean }; // "nat_b:bronze", etc.
   bountyClaimed: { [key: string]: boolean };  // "week:kind" -> true
-  prizeVault: string[];
+  prizeVault: string[];                   // the prize cars that have come into the garage
+  owedCars: string[];                     // those that wait for room there (since 0.3.0)
+  roulettes: WonRoulette[];               // since 0.3.0
+  colourDriven: { [carId: string]: int }; // of a model owned in several colours, the one driven (since 0.3.0)
   vouchersWanted: int;
   vouchersTuning: int;
   totalCareerRaces: int;

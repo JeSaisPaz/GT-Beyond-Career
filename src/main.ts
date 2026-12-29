@@ -11,6 +11,7 @@ import {
   handleVanillaRaceNerf,
   modLaunchActive,
 } from "./runner";
+import { enterTrack, garageChanged, handOverOwedCars, leaveTrack, tickOdometer, upgradeSave } from "./garage";
 import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, rememberCar, setPendingTicker } from "./state";
 import { clearRaceTuning, prepareRaceTuning, tickNitrousFrame } from "./tuning";
 import {
@@ -35,6 +36,7 @@ export function main(): void {
 
   on("career_ready", (): void => {
     loadAllState();
+    upgradeSave();
     const fresh: boolean = bootstrapFreshStartIfNeeded();
     if (fresh) {
       setPendingTicker(text("freshStart"));
@@ -52,11 +54,16 @@ export function main(): void {
   on("car_change", (): void => rememberCar());
 
   on("menu_open", (ev: MenuOpenPayload): void => {
+    garageChanged();
     rememberCar();
     if (ev.menuId == "GTTopRoot") {
       const msg = consumePendingTicker();
       if (msg != "") {
         notify(msg);
+      }
+      const come = handOverOwedCars();
+      if (come.length > 0) {
+        notify(text("prizeCame", [come.join(", ")]));
       }
       checkAndOpenPendingPostRaceUi((): void => openLastHall(), (): void => openActiveChampPage());
     }
@@ -83,6 +90,7 @@ export function main(): void {
     if (ev.replay) {
       return;
     }
+    leaveTrack(); // a race begun again
     applySceneForActiveRace();
     prepareRaceTuning(modLaunchActive ? activeLaunchCarId : "");
   });
@@ -90,11 +98,13 @@ export function main(): void {
   on("race_go", (ev): void => {
     if (!ev.replay) {
       raceLive = true;
+      enterTrack(modLaunchActive && activeLaunchCarId == "");
     }
   });
 
   on("race_end", (ev: RaceEndPayload): void => {
     raceLive = false;
+    leaveTrack();
     clearRaceTuning();
     clearSceneAfterRace();
     if (!ev.owner && ev.finished && ev.prize > 0) {
@@ -105,6 +115,7 @@ export function main(): void {
 
   on("frame", (ev: FramePayload): void => {
     if (ev.place == "race" && raceLive) {
+      tickOdometer(ev.deltaMs);
       tickNitrousFrame(ev.deltaMs);
     }
   });
