@@ -4,16 +4,16 @@ import { setSetup } from "gtts:cars";
 import { car } from "gtts:gameplay";
 import type { CarSetup } from "gtts:gameplay";
 import { hide, show } from "gtts:hud";
-import type { RectShape, Shape, TextShape } from "gtts:hud";
+import type { RectShape, TextShape } from "gtts:hud";
 import { axis, held, key, vibrate } from "gtts:input";
 import type { Button } from "gtts:input";
 import { push, resetPhysics, setPhysics } from "gtts:physics";
 import type { PhysicsSpec } from "gtts:physics";
 import { playSound } from "gtts:sound";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
-import { drivenColour, drivesOnTrack, getCarTune } from "./garage";
+import { drivenCar, drivenColour, drivesOnTrack, getCarTune } from "./garage";
 import { evaluateCarPerf } from "./pp";
-import { careerState, drivenCar, saveCareer, saveTunes } from "./state";
+import { careerState, saveCareer, saveTunes } from "./state";
 import type { CarTuneState, TuningPartDef } from "./types";
 
 const NOS_HUD_ID: string = "gtbc_nos";
@@ -24,7 +24,7 @@ let nosBottlePct: float = 0.0;
 let nosFiringLast: boolean = false;
 let nosHudFill: RectShape = { shape: "rect", x: 18.0, y: 204.0, width: 76.0, height: 7.0, colour: "#24bfff" };
 let nosHudText: TextShape = { shape: "text", x: 18.0, y: 192.0, text: "NOS 100%", size: 9.0, colour: "#c6f2ff", align: "left" };
-let nosHudShapes: Shape[] = [];
+let nosHudShapes: (RectShape | TextShape)[] = [];
 let lastDrawnPct: int = -1;
 
 export function partOwned(tune: CarTuneState, partId: string): boolean {

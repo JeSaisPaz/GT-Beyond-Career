@@ -1,7 +1,8 @@
 // Deterministic GT5/GT6-style Performance Points (PP) calculator and event eligibility validator.
 import { carSpec, makers } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
-import { TIRE_LABELS, TIRE_SHORT, TUNING_PARTS, tireRank } from "./constants";
+import { text } from "gtts:ui";
+import { TIRE_LABELS, TUNING_PARTS, tireRank } from "./constants";
 import { getCarTune } from "./garage";
 import type { CarTuneState, EntryRules, TireGrade } from "./types";
 
@@ -332,32 +333,54 @@ export function hasCarFor(rules: EntryRules): boolean {
   return false;
 }
 
+function makerName(makerId: string): string {
+  return makerId.length <= 3 ? makerId.toUpperCase() : makerId.charAt(0).toUpperCase() + makerId.slice(1);
+}
+
+export function makersText(wanted: string[]): string {
+  return wanted.map((maker: string): string => makerName(maker)).join(", ");
+}
+
+export function countriesText(wanted: string[]): string {
+  return wanted.length == 1 ? text(`from_${wanted[0]}`) : text("from_EU");
+}
+
+// The models a cup is for, such as "MX-5, Roadster, Miata"; no more than three of them.
+export function modelsText(wanted: string[]): string {
+  const names: string[] = [];
+  for (const one of wanted) {
+    if (one.startsWith("_") || names.length == 3) {
+      continue;
+    }
+    names.push(one.length <= 3 || one.includes("-") || one.charCodeAt(1) < 58 ? one.toUpperCase() : one.charAt(0).toUpperCase() + one.slice(1));
+  }
+  return names.join(", ");
+}
+
 // known: what evaluateCarPerf(carId) gave, for a check against many events.
 export function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSummary): EligibilityResult {
   const res = carSpec(carId);
   const perf = known ?? evaluateCarPerf(carId);
   if (!res.ok || perf == null) {
-    return { eligible: false, reasons: ["No car selected in your garage."], perf: null };
+    return { eligible: false, reasons: [text("whyNoCar")], perf: null };
   }
   const spec = res.value;
   const reasons: string[] = [];
 
   if (perf.pp > rules.maxPP) {
-    reasons.push(`PP ${perf.pp} exceeds limit of ${rules.maxPP} PP`);
+    reasons.push(text("whyPoints", [`${perf.pp}`, `${rules.maxPP}`]));
   }
   if (rules.rallySurface == null && tireRank(perf.tire) > tireRank(rules.maxTire)) {
-    const curShort = TIRE_SHORT[perf.tire] ?? perf.tire;
-    const maxLabel = TIRE_LABELS[rules.maxTire] ?? rules.maxTire;
-    reasons.push(`Tires ${curShort} exceed max ${maxLabel}`);
+    reasons.push(text("whyTyres", [TIRE_LABELS[rules.maxTire] ?? rules.maxTire]));
   }
   if (rules.drivetrain != null && rules.drivetrain.length > 0) {
     if (!rules.drivetrain.includes(spec.drivetrain)) {
-      reasons.push(`Drivetrain ${spec.drivetrain || "?"} not allowed (need ${rules.drivetrain.join("/")})`);
+      reasons.push(text("whyDrive", [rules.drivetrain.join("/")]));
     }
   }
   if (rules.countries != null && rules.countries.length > 0) {
     if (!rules.countries.includes(spec.countryCode)) {
-      reasons.push(`Country ${spec.countryCode || "?"} not allowed (need ${rules.countries.join("/")})`);
+      reasons.push(text("whyCars", [countriesText(rules.countries)]));
     }
   }
   if (rules.makers != null && rules.makers.length > 0) {
@@ -368,32 +391,32 @@ export function checkCarEligibility(carId: string, rules: EntryRules, known?: Ca
       }
     }
     if (!matched) {
-      reasons.push(`Manufacturer ${spec.makerLabel || "?"} not eligible`);
+      reasons.push(text("whyCars", [makersText(rules.makers)]));
     }
   }
   if (rules.yearMin != null && spec.year > 0 && spec.year < rules.yearMin) {
-    reasons.push(`Year ${spec.year} is older than ${rules.yearMin}`);
+    reasons.push(text("whyFrom", [`${rules.yearMin}`]));
   }
   if (rules.yearMax != null && spec.year > 0 && spec.year > rules.yearMax) {
-    reasons.push(`Year ${spec.year} is newer than ${rules.yearMax}`);
+    reasons.push(text("whyUpTo", [`${rules.yearMax}`]));
   }
   if (rules.maxLengthMm != null && spec.lengthMm > 0 && spec.lengthMm > rules.maxLengthMm) {
-    reasons.push(`Length ${spec.lengthMm}mm exceeds ${rules.maxLengthMm}mm`);
+    reasons.push(text("whyLong", [`${rules.maxLengthMm}`]));
   }
   if (rules.maxMassKg != null && perf.effectiveKg > rules.maxMassKg) {
-    reasons.push(`Weight ${perf.effectiveKg}kg exceeds ${rules.maxMassKg}kg`);
+    reasons.push(text("whyHeavy", [`${perf.effectiveKg}`, `${rules.maxMassKg}`]));
   }
   if (rules.minPowerPs != null && perf.effectivePs < rules.minPowerPs) {
-    reasons.push(`Power ${perf.effectivePs} PS is under ${rules.minPowerPs} PS`);
+    reasons.push(text("whyWeak", [`${perf.effectivePs}`, `${rules.minPowerPs}`]));
   }
   if (rules.roadOnly == true && perf.isRaceCar) {
-    reasons.push("Production road cars only (no race cars)");
+    reasons.push(text("whyRoad"));
   }
   if (rules.raceOnly == true && !perf.isRaceCar) {
-    reasons.push("Race cars only");
+    reasons.push(text("whyRace"));
   }
   if (rules.stockOnly == true && !perf.isStock) {
-    reasons.push("Untuned / stock parts only (remove mods in Tuning Shop)");
+    reasons.push(text("whyStock"));
   }
   if (rules.nameContains != null && rules.nameContains.length > 0) {
     const lowerName = spec.name.toLowerCase();
@@ -406,7 +429,7 @@ export function checkCarEligibility(carId: string, rules: EntryRules, known?: Ca
       }
     }
     if (!okName) {
-      reasons.push(`Requires eligible model (${rules.nameContains.slice(0, 3).join(", ")})`);
+      reasons.push(text("whyOnly", [modelsText(rules.nameContains)]));
     }
   }
 

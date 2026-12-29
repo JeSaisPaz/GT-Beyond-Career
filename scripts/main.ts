@@ -7,7 +7,7 @@ import type { FramePayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, Ti
 import { car, courses, launchChallenge, launchRace, race } from "gtts:gameplay";
 import type { CarSetup, OpponentSpec, RaceResult, TyreName } from "gtts:gameplay";
 import { hide, show } from "gtts:hud";
-import type { RectShape, Shape, TextShape } from "gtts:hud";
+import type { RectShape, TextShape } from "gtts:hud";
 import { axis, held, key, vibrate } from "gtts:input";
 import type { Button } from "gtts:input";
 import { push, resetPhysics, setPhysics } from "gtts:physics";
@@ -18,7 +18,7 @@ import type { SceneChange } from "gtts:scene";
 import { playSound } from "gtts:sound";
 import { formatCredits, random, randomSeed } from "gtts:time";
 import { ask, closePage, notify, openPage, registerMenuTile, text, updatePage } from "gtts:ui";
-import type { AnswerEvent, CarEvent, MapEvent, MapPlace, PageFrame, PageItem, PageSpec, RowCard, RowCardEvent, RowEvent } from "gtts:ui";
+import type { AnswerEvent, MapEvent, MapItem, MapPlace, PageCar, PageFrame, PageItem, PageSpec, RowCard, RowCardEvent, Shape } from "gtts:ui";
 
 // === src/types.ts ===
 // Shared data types for GT Beyond Career.
@@ -157,6 +157,7 @@ interface WantedState {
 interface ActiveChampState {
   eventId: string;
   carId: string;
+  colour?: int; // since 0.3.0
   roundIndex: int;
   playerPoints: int;
   aiPoints: int[];
@@ -690,23 +691,6 @@ function setTuneStore(next: { [key: string]: CarTuneState }): void {
   tuneStore = next;
 }
 
-// The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
-function drivenCar(): CarsResult<CarView> {
-  const now = currentCar();
-  if (careerState.lastCar == "" || (now.ok && now.value.carId != "") || !selectCar(careerState.lastCar).ok) {
-    return now;
-  }
-  return currentCar();
-}
-
-function rememberCar(): void {
-  const now = currentCar();
-  if (now.ok && now.value.carId != "" && now.value.carId != careerState.lastCar) {
-    careerState.lastCar = now.value.carId;
-    saveCareer();
-  }
-}
-
 function saveCareer(): void {
   setObject(KEY_CAREER, careerState);
 }
@@ -909,9 +893,37 @@ function tuneKey(carId: string, colour: int): string {
   return `${carId}:${colour}`;
 }
 
-// The game tells a mod the model the player drives, not its colour. Of several it is the one chosen in the Tuning Shop,
-// else the one that already has parts, else the first.
+// The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
+function drivenCar(): CarsResult<CarView> {
+  const now = currentCar();
+  const last = careerState.lastCar;
+  if (last == "" || (now.ok && now.value.carId != "") || !selectCar(last, colourKept(last)).ok) {
+    return now;
+  }
+  return currentCar();
+}
+
+function rememberCar(): void {
+  const now = currentCar();
+  if (!now.ok || now.value.carId == "") {
+    return;
+  }
+  const { carId, colour } = now.value;
+  if (carId != careerState.lastCar || careerState.colourDriven[carId] != colour) {
+    careerState.lastCar = carId;
+    careerState.colourDriven[carId] = colour;
+    saveCareer();
+  }
+}
+
+// Of a model owned in several colours, the one driven.
 function drivenColour(carId: string): int {
+  const now = currentCar();
+  return now.ok && now.value.carId == carId ? now.value.colour : colourKept(carId);
+}
+
+// While he drives another car it is the colour driven last, else the one that already has parts, else the first.
+function colourKept(carId: string): int {
   const owned = ownedColours(carId);
   if (owned.length == 0) {
     return 0;
@@ -930,6 +942,7 @@ function drivenColour(carId: string): int {
 
 function chooseColour(carId: string, colour: int): void {
   careerState.colourDriven[carId] = colour;
+  selectCar(carId, colour);
   saveCareer();
 }
 
@@ -1150,6 +1163,7 @@ function upgradeSave(): void {
 
 // === src/pp.ts ===
 // Deterministic GT5/GT6-style Performance Points (PP) calculator and event eligibility validator.
+
 
 
 
@@ -1481,32 +1495,54 @@ function hasCarFor(rules: EntryRules): boolean {
   return false;
 }
 
+function makerName(makerId: string): string {
+  return makerId.length <= 3 ? makerId.toUpperCase() : makerId.charAt(0).toUpperCase() + makerId.slice(1);
+}
+
+function makersText(wanted: string[]): string {
+  return wanted.map((maker: string): string => makerName(maker)).join(", ");
+}
+
+function countriesText(wanted: string[]): string {
+  return wanted.length == 1 ? text(`from_${wanted[0]}`) : text("from_EU");
+}
+
+// The models a cup is for, such as "MX-5, Roadster, Miata"; no more than three of them.
+function modelsText(wanted: string[]): string {
+  const names: string[] = [];
+  for (const one of wanted) {
+    if (one.startsWith("_") || names.length == 3) {
+      continue;
+    }
+    names.push(one.length <= 3 || one.includes("-") || one.charCodeAt(1) < 58 ? one.toUpperCase() : one.charAt(0).toUpperCase() + one.slice(1));
+  }
+  return names.join(", ");
+}
+
 // known: what evaluateCarPerf(carId) gave, for a check against many events.
 function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSummary): EligibilityResult {
   const res = carSpec(carId);
   const perf = known ?? evaluateCarPerf(carId);
   if (!res.ok || perf == null) {
-    return { eligible: false, reasons: ["No car selected in your garage."], perf: null };
+    return { eligible: false, reasons: [text("whyNoCar")], perf: null };
   }
   const spec = res.value;
   const reasons: string[] = [];
 
   if (perf.pp > rules.maxPP) {
-    reasons.push(`PP ${perf.pp} exceeds limit of ${rules.maxPP} PP`);
+    reasons.push(text("whyPoints", [`${perf.pp}`, `${rules.maxPP}`]));
   }
   if (rules.rallySurface == null && tireRank(perf.tire) > tireRank(rules.maxTire)) {
-    const curShort = TIRE_SHORT[perf.tire] ?? perf.tire;
-    const maxLabel = TIRE_LABELS[rules.maxTire] ?? rules.maxTire;
-    reasons.push(`Tires ${curShort} exceed max ${maxLabel}`);
+    reasons.push(text("whyTyres", [TIRE_LABELS[rules.maxTire] ?? rules.maxTire]));
   }
   if (rules.drivetrain != null && rules.drivetrain.length > 0) {
     if (!rules.drivetrain.includes(spec.drivetrain)) {
-      reasons.push(`Drivetrain ${spec.drivetrain || "?"} not allowed (need ${rules.drivetrain.join("/")})`);
+      reasons.push(text("whyDrive", [rules.drivetrain.join("/")]));
     }
   }
   if (rules.countries != null && rules.countries.length > 0) {
     if (!rules.countries.includes(spec.countryCode)) {
-      reasons.push(`Country ${spec.countryCode || "?"} not allowed (need ${rules.countries.join("/")})`);
+      reasons.push(text("whyCars", [countriesText(rules.countries)]));
     }
   }
   if (rules.makers != null && rules.makers.length > 0) {
@@ -1517,32 +1553,32 @@ function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSu
       }
     }
     if (!matched) {
-      reasons.push(`Manufacturer ${spec.makerLabel || "?"} not eligible`);
+      reasons.push(text("whyCars", [makersText(rules.makers)]));
     }
   }
   if (rules.yearMin != null && spec.year > 0 && spec.year < rules.yearMin) {
-    reasons.push(`Year ${spec.year} is older than ${rules.yearMin}`);
+    reasons.push(text("whyFrom", [`${rules.yearMin}`]));
   }
   if (rules.yearMax != null && spec.year > 0 && spec.year > rules.yearMax) {
-    reasons.push(`Year ${spec.year} is newer than ${rules.yearMax}`);
+    reasons.push(text("whyUpTo", [`${rules.yearMax}`]));
   }
   if (rules.maxLengthMm != null && spec.lengthMm > 0 && spec.lengthMm > rules.maxLengthMm) {
-    reasons.push(`Length ${spec.lengthMm}mm exceeds ${rules.maxLengthMm}mm`);
+    reasons.push(text("whyLong", [`${rules.maxLengthMm}`]));
   }
   if (rules.maxMassKg != null && perf.effectiveKg > rules.maxMassKg) {
-    reasons.push(`Weight ${perf.effectiveKg}kg exceeds ${rules.maxMassKg}kg`);
+    reasons.push(text("whyHeavy", [`${perf.effectiveKg}`, `${rules.maxMassKg}`]));
   }
   if (rules.minPowerPs != null && perf.effectivePs < rules.minPowerPs) {
-    reasons.push(`Power ${perf.effectivePs} PS is under ${rules.minPowerPs} PS`);
+    reasons.push(text("whyWeak", [`${perf.effectivePs}`, `${rules.minPowerPs}`]));
   }
   if (rules.roadOnly == true && perf.isRaceCar) {
-    reasons.push("Production road cars only (no race cars)");
+    reasons.push(text("whyRoad"));
   }
   if (rules.raceOnly == true && !perf.isRaceCar) {
-    reasons.push("Race cars only");
+    reasons.push(text("whyRace"));
   }
   if (rules.stockOnly == true && !perf.isStock) {
-    reasons.push("Untuned / stock parts only (remove mods in Tuning Shop)");
+    reasons.push(text("whyStock"));
   }
   if (rules.nameContains != null && rules.nameContains.length > 0) {
     const lowerName = spec.name.toLowerCase();
@@ -1555,7 +1591,7 @@ function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSu
       }
     }
     if (!okName) {
-      reasons.push(`Requires eligible model (${rules.nameContains.slice(0, 3).join(", ")})`);
+      reasons.push(text("whyOnly", [modelsText(rules.nameContains)]));
     }
   }
 
@@ -1573,6 +1609,7 @@ function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSu
 interface LicenceTierStatus {
   readonly def: LicenceBlockDef;
   readonly total: int;
+  readonly blocksDone: int; // blocks with a medal in all their tests
   readonly bronzeCount: int;
   readonly silverCount: int;
   readonly goldCount: int;
@@ -1599,7 +1636,9 @@ function scanLicenceStatus(): LicenceTierStatus[] {
     let bronze: int = 0;
     let silver: int = 0;
     let gold: int = 0;
+    let blocksDone: int = 0;
     for (const block of def.blocks) {
+      const before: int = bronze;
       for (let num = 1; num <= 6; num++) {
         total++;
         const rec = challenge(`${block}-${num}`);
@@ -1616,6 +1655,9 @@ function scanLicenceStatus(): LicenceTierStatus[] {
           }
         }
       }
+      if (bronze - before == 6) {
+        blocksDone++;
+      }
     }
     let achieved: "none" | "bronze" | "silver" | "gold" = "none";
     if (gold >= total && total > 0) {
@@ -1625,7 +1667,7 @@ function scanLicenceStatus(): LicenceTierStatus[] {
     } else if (bronze >= total && total > 0) {
       achieved = "bronze";
     }
-    out.push({ def, total, bronzeCount: bronze, silverCount: silver, goldCount: gold, achieved });
+    out.push({ def, total, blocksDone, bronzeCount: bronze, silverCount: silver, goldCount: gold, achieved });
   }
   return out;
 }
@@ -1738,7 +1780,7 @@ let nosBottlePct: float = 0.0;
 let nosFiringLast: boolean = false;
 let nosHudFill: RectShape = { shape: "rect", x: 18.0, y: 204.0, width: 76.0, height: 7.0, colour: "#24bfff" };
 let nosHudText: TextShape = { shape: "text", x: 18.0, y: 192.0, text: "NOS 100%", size: 9.0, colour: "#c6f2ff", align: "left" };
-let nosHudShapes: Shape[] = [];
+let nosHudShapes: (RectShape | TextShape)[] = [];
 let lastDrawnPct: int = -1;
 
 function partOwned(tune: CarTuneState, partId: string): boolean {
@@ -2989,7 +3031,7 @@ const BOUNTY_TIMES_SEC: double[] = [
 function currentBountyWeek(): int {
   const d = day();
   const today: int = d.ok ? d.value : 1;
-  return (today - 1) / 7 + 1;
+  return Math.floor((today - 1).toFloat() / 7.0) + 1;
 }
 
 function getWeeklyBounties(): EventDef[] {
@@ -3043,6 +3085,97 @@ function findEventById(eventId: string): EventDef | nil {
   return null;
 }
 
+// === src/draw.ts ===
+// What the mod's own pages are drawn with: words, pictures and blocks anywhere on the 480x272 screen. Pictures hold no
+// words, so that all words can be in the player's language.
+
+const INK: string = "#b4d2e1";
+const WHITE: string = "#ffffff";
+const DIM: string = "#7f8b99";
+const GOLD: string = "#ffd35a";
+const PALE: string = "#e4e8ec";
+const SOFT: string = "#9aa0a6";
+const BLACK: string = "#000000";
+const PEN: string = "#4b4b4b"; // on the notebook's paper
+const PENCIL: string = "#6d6d6d";
+
+// A page all of its own: a map without its bars, found again by its id.
+interface FreePage extends MapItem {
+  readonly id: string;
+}
+
+// The number in a place's id, such as 12 in "r12".
+function numberIn(id: string): int {
+  let n: int = 0;
+  for (let i = 0; i < id.length; i++) {
+    const digit: int = id.charCodeAt(i) - 48;
+    if (digit >= 0 && digit <= 9) {
+      n = n * 10 + digit;
+    }
+  }
+  return n;
+}
+
+type Align = "left" | "centre" | "right";
+
+// Words standing on the line y. With a width they are narrowed to it.
+function words(what: string, x: float, y: float, size: int, colour: string, align: Align = "left", width: float = 0.0): Shape {
+  const top: float = y - 14.3 * size.toFloat() / 16.0;
+  if (width <= 0.0) {
+    return { shape: "text", text: what, x, y: top, size, colour, align };
+  }
+  return { shape: "text", text: what, x, y: top, size, colour, align, width };
+}
+
+function image(picture: string, x: float, y: float, width: float, height: float): Shape {
+  return { shape: "picture", picture, x, y, width, height };
+}
+
+function block(x: float, y: float, width: float, height: float, colour: string): Shape {
+  return { shape: "rect", x, y, width, height, colour };
+}
+
+// The bottom line, as the game's pages have it.
+function helpLine(what: string, colour: string = INK): Shape {
+  return words(what, 240.0, 262.0, 15, colour, "centre", 440.0);
+}
+
+// Tenths of a dot a letter of the game's menus is wide at size 16, from the space on; all others are taken as 98.
+const WIDTHS: int[] = [
+  49, 38, 51, 86, 98, 117, 107, 36, 51, 51, 62, 83, 39, 59, 39, 61, 101, 101, 101, 101, 101, 101, 101, 101, 101,
+  101, 43, 43, 78, 88, 78, 99, 111, 104, 99, 106, 106, 94, 93, 107, 107, 42, 94, 97, 92, 121, 106, 109, 101, 108,
+  102, 99, 98, 107, 103, 126, 102, 101, 95, 52, 55, 52, 68, 66, 44, 86, 90, 87, 90, 88, 60, 89, 89, 41, 49, 82,
+  41, 121, 88, 89, 90, 90, 67, 82, 65, 89, 84, 110, 83, 82, 78, 44, 37, 44, 68,
+];
+
+function wide(what: string, size: int): float {
+  let tenths: int = 0;
+  for (let i = 0; i < what.length; i++) {
+    const at: int = what.charCodeAt(i) - 32;
+    tenths = tenths + (at >= 0 && at < WIDTHS.length ? WIDTHS[at] : 98);
+  }
+  return tenths.toFloat() * size.toFloat() / 160.0;
+}
+
+// The white bubble with a name; its point is at x, y.
+function bubble(what: string, x: float, y: float): Shape[] {
+  const w: float = wide(what, 14) + 13.0;
+  let left: float = x - w / 2.0;
+  if (left + w > 476.0) {
+    left = 476.0 - w;
+  }
+  return [
+    image("tip", left - 2.0, y - 29.0, w + 4.0, 28.0),
+    image("tip_point", x - 5.0, y - 5.3, 10.0, 5.0),
+    words(what, left + w / 2.0, y - 12.3, 14, "#111111", "centre", w - 6.0),
+  ];
+}
+
+// 12,345 without the game's word for credits, for beside its picture.
+function plainCredits(amount: int): string {
+  return formatCredits(amount).replace("Cr.", "").replace("Cr", "").trim();
+}
+
 // === src/runner.ts ===
 // Career Race, Dual-Entry Championship, Driving Mission, Dynamic AI Grid, Scene Atmosphere, and GT3 Prize Roulette runner.
 
@@ -3063,14 +3196,22 @@ function findEventById(eventId: string): EventDef | nil {
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
 const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
 
-// Such as "High Speed Ring, 2 laps".
-function roundText(round: RoundDef): string {
+function courseName(round: RoundDef): string {
   if (courseNames[round.course] == null) {
     const all = courses();
     const course = all.ok ? all.value.find((each) => each.courseId == round.course) : null;
-    courseNames[round.course] = course == null ? round.course : course.reverse ? `${course.name} (reverse)` : course.name;
+    courseNames[round.course] = course == null ? round.course : course.reverse ? text("courseReverse", [course.name]) : course.name;
   }
-  return `${courseNames[round.course]}, ${round.laps} ${round.laps == 1 ? "lap" : "laps"}`;
+  return courseNames[round.course];
+}
+
+function lapsText(round: RoundDef): string {
+  return round.laps == 1 ? text("lap") : text("laps", [`${round.laps}`]);
+}
+
+// Such as "High Speed Ring, 2 laps".
+function roundText(round: RoundDef): string {
+  return `${courseName(round)}, ${lapsText(round)}`;
 }
 
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
@@ -3292,7 +3433,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
     playerCar = cur.value.carId;
     const check = checkCarEligibility(playerCar, ev.rules);
     if (!check.eligible) {
-      onError(check.reasons.join(" | "));
+      onError(check.reasons.join(". "));
       return;
     }
   }
@@ -3417,7 +3558,7 @@ function startChampionshipSeries(ev: EventDef, onError: (msg: string) => void): 
     playerCar = cur.value.carId;
     const check = checkCarEligibility(playerCar, ev.rules);
     if (!check.eligible) {
-      onError(check.reasons.join(" | "));
+      onError(check.reasons.join(". "));
       return;
     }
   }
@@ -3431,6 +3572,7 @@ function startChampionshipSeries(ev: EventDef, onError: (msg: string) => void): 
   activeChamp = {
     eventId: ev.id,
     carId: playerCar,
+    colour: ev.loanerCar != null && ev.loanerCar != "" ? 0 : drivenColour(playerCar),
     roundIndex: 0,
     playerPoints: 0,
     aiPoints: [0, 0, 0],
@@ -3462,14 +3604,14 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   if (!isLoaner) {
     // The series goes on in the car it was begun with, whatever the player has driven since.
-    const taken = selectCar(activeChamp.carId);
+    const taken = selectCar(activeChamp.carId, activeChamp.colour ?? drivenColour(activeChamp.carId));
     if (!taken.ok) {
       onError(taken.message);
       return;
     }
     const check = checkCarEligibility(activeChamp.carId, ev.rules);
     if (!check.eligible) {
-      onError(`Car ineligible: ${check.reasons.join(" | ")}`);
+      onError(check.reasons.join(". "));
       return;
     }
   }
@@ -3735,11 +3877,1167 @@ function abandonActiveChampionship(): void {
   ask({ title: "Championship Abandoned", text: "Your active championship series was cleared. Round trophies stay saved." });
 }
 
+// === src/car_page.ts ===
+// One car on the dealership's stage: a used car to buy, or a prize to look at. The car itself is the game's, in 3D.
+
+
+
+
+
+interface CarPage {
+  readonly carId: string;
+  readonly colour: int;
+  readonly subtitle: string;
+  readonly rows?: string[][]; // more for its list of figures
+  readonly buyHelp?: string;
+  readonly onBuy?: () => void; // without it there is no key
+  readonly backHelp: string;
+}
+
+function thousands(n: int): string {
+  return n < 1000 ? `${n}` : `${Math.floor(n.toFloat() / 1000.0)},${`${n % 1000}`.padStart(3, "0")}`;
+}
+
+// Such as "200 PS   FF   1,080 kg".
+function carFigures(carId: string): string {
+  const spec = carSpec(carId);
+  if (!spec.ok) {
+    return "";
+  }
+  const drive: string = spec.value.drivetrain == "" ? "" : `   ${spec.value.drivetrain}`; // a few concept cars have none listed
+  return `${thousands(inferBasePower(spec.value))} PS${drive}   ${thousands(inferBaseMass(spec.value))} kg`;
+}
+
+function openCarPage(car: CarPage): string {
+  const places: MapPlace[] = [];
+  if (car.onBuy != null) {
+    places.push({ id: "buy", x: 338, y: 194, width: 36, height: 36, picture: "round_buy", help: car.buyHelp ?? "" });
+  }
+  places.push({ id: "info", x: 383, y: 194, width: 36, height: 36, picture: "round_catalog", help: text("carInfo") });
+  places.push({ id: "back", x: 428, y: 194, width: 36, height: 36, picture: "round_cancel", help: car.backHelp });
+  let page: string = "";
+  const opened = openPage({
+    title: carName(car.carId),
+    subtitle: car.subtitle,
+    car: { carId: car.carId, colour: car.colour, text: carFigures(car.carId) },
+    items: [
+      {
+        kind: "map",
+        id: "car",
+        picture: car.onBuy != null ? "page_car" : "page_car_only",
+        places,
+        onPress: (press: MapEvent): void => {
+          if (press.place == "back") {
+            closePage(page);
+          } else if (press.place == "info") {
+            openFigures(car);
+          } else if (car.onBuy != null) {
+            car.onBuy();
+          }
+        },
+      },
+    ],
+  });
+  if (opened.ok) {
+    page = opened.value;
+  }
+  return page;
+}
+
+function openFigures(car: CarPage): void {
+  const spec = carSpec(car.carId);
+  if (!spec.ok) {
+    return;
+  }
+  const s = spec.value;
+  const rows: string[][] = [
+    [text("figPoints"), `${computeStockPP(s)} PP`],
+    [text("figPower"), `${thousands(inferBasePower(s))} PS`],
+    [text("figWeight"), `${thousands(inferBaseMass(s))} kg`],
+    [text("figDrive"), s.drivetrain == "" ? "-" : s.drivetrain],
+    [text("figYear"), s.year > 0 ? `${s.year}` : "-"],
+    [text("figColour"), colourName(car.carId, car.colour)],
+    [text("figNew"), s.price > 0 ? formatCredits(s.price) : "-"],
+  ];
+  openPage({
+    title: s.name,
+    subtitle: car.subtitle,
+    background: "page_dealer",
+    items: [{ kind: "table", id: "figures", rows: rows.concat(car.rows ?? []) }],
+  });
+}
+
+// === src/event_page.ts ===
+// The page of an event: its photo, what it asks and pays, its courses to choose from, and the ways to enter.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const TILE: float = 111.5; // from one course to the next
+const SHOWN: int = 4;
+const CUPS: string[] = ["cup_gold", "cup_silver", "cup_bronze"];
+
+interface Tile {
+  readonly outline: string; // a picture, or "" without one
+  readonly best: int;
+  readonly name: string;
+  readonly laps: string;
+  readonly help: string;
+}
+
+interface Way {
+  readonly id: string;
+  readonly label: string;
+  readonly help: string;
+}
+
+function isLent(ev: EventDef): boolean {
+  return ev.loanerCar != null && ev.loanerCar != "";
+}
+
+// A course's name for its small tile.
+function tileName(name: string): string {
+  return name.replace("Twin Ring ", "").replace(" Circuit East Course", " East").replace(" Short Course", " Short").replace(" Course", "").replace(" trail", "");
+}
+
+// Which cars may enter, in a few words.
+function carsText(rules: EntryRules): string {
+  const parts: string[] = [];
+  if (rules.nameContains != null && rules.nameContains.length > 0) {
+    parts.push(modelsText(rules.nameContains));
+  } else if (rules.makers != null && rules.makers.length > 0) {
+    parts.push(makersText(rules.makers));
+  } else if (rules.countries != null && rules.countries.length > 0) {
+    parts.push(countriesText(rules.countries));
+  }
+  if (rules.drivetrain != null && rules.drivetrain.length > 0) {
+    parts.push(rules.drivetrain.join("/"));
+  }
+  if (rules.yearMin != null && rules.yearMax != null) {
+    parts.push(`${rules.yearMin}-${rules.yearMax}`);
+  } else if (rules.yearMax != null) {
+    parts.push(text("carsUpTo", [`${rules.yearMax}`]));
+  } else if (rules.yearMin != null) {
+    parts.push(text("carsFrom", [`${rules.yearMin}`]));
+  }
+  if (rules.stockOnly == true) {
+    parts.push(text(parts.length == 0 ? "carsOnlyStock" : "carsStock"));
+  } else if (rules.raceOnly == true) {
+    parts.push(text("carsRace"));
+  } else if (rules.roadOnly == true && parts.length == 0) {
+    parts.push(text("carsRoad"));
+  }
+  return parts.length == 0 ? text("carsAny") : parts.join(", ");
+}
+
+function factsOf(ev: EventDef): string[][] {
+  const money: int = scaledPrizes(ev.basePrize)[0];
+  const single: boolean = ev.rounds.length == 1;
+  const rows: string[][] = [];
+  if (isLent(ev)) {
+    rows.push([text("evLent"), carName(ev.loanerCar ?? ""), WHITE]);
+  } else {
+    rows.push([text("evLimit"), ev.rules.maxPP >= 900 ? text("evNoLimit") : `${ev.rules.maxPP} PP`, WHITE]);
+    rows.push([text("evCars"), carsText(ev.rules), WHITE]);
+  }
+  if (ev.rules.rallySurface != null) {
+    rows.push([text("evSurface"), text(`surface_${ev.rules.rallySurface}`), WHITE]);
+  } else {
+    rows.push([text("evTyres"), TIRE_LABELS[ev.rules.maxTire] ?? ev.rules.maxTire, WHITE]);
+  }
+  rows.push([text(single ? "evWinner" : "evRace"), formatCredits(money), GOLD]);
+  if (ev.champBonus > 0) {
+    rows.push([text("evSeries"), formatCredits(scaledPrizes(ev.champBonus)[0]), GOLD]);
+  }
+  return rows;
+}
+
+function prizeText(ev: EventDef): string {
+  if (ev.prizeMode == "roulette" && ev.roulette != null) {
+    return " " + text("winSpins", [`${ev.roulette.length}`]);
+  }
+  return ev.prizeCar != null && ev.prizeCar != "" ? " " + text("winCar", [carName(ev.prizeCar)]) : "";
+}
+
+function waysOf(ev: EventDef): Way[] {
+  const ways: Way[] = [];
+  if (activeChamp != null && activeChamp.eventId == ev.id) {
+    ways.push({
+      id: "resume",
+      label: text("wayResume"),
+      help: text("wayResumeHelp", [`${activeChamp.roundIndex + 1}`, `${ev.rounds.length}`, `${activeChamp.playerPoints}`]),
+    });
+  } else if (ev.rounds.length > 1 && ev.kind == "cup") {
+    ways.push({ id: "series", label: text("evSeries"), help: text("waySeriesHelp", [`${ev.rounds.length}`]) + prizeText(ev) });
+  }
+  if (ev.rounds.length > 1) {
+    ways.push({ id: "single", label: text("waySingle"), help: text("waySingleHelp") });
+  } else {
+    ways.push({ id: "start", label: text("wayStart"), help: ev.note ?? roundText(ev.rounds[0]) + "." + prizeText(ev) });
+  }
+  if (ev.roulette != null || (ev.prizeCar != null && ev.prizeCar != "")) {
+    ways.push({ id: "prize", label: text("wayPrize"), help: text(careerState.prizesClaimed[ev.id] == true ? "wayPrizeHad" : "wayPrizeHelp") });
+  }
+  return ways;
+}
+
+// What does not change while the player looks at an event.
+let eventPage: string = "";
+let eventWays: Way[] = [];
+let eventFacts: string[][] = [];
+let eventReady: string = "";
+let eventFits: boolean = true;
+let firstTile: int = 0; // the course at the left
+// Worked out once for the page: a held key goes through the courses fast.
+let eventHead: Shape[] = [];
+let eventTiles: Tile[] = [];
+let wayPlaces: MapPlace[] = [];
+
+function tilesOf(ev: EventDef): Tile[] {
+  return ev.rounds.map((round): Tile => {
+    const best: int = bestPositionForRound(ev.id, round.id);
+    const course = round.course.replace("_ps2", "").replace("r_", "");
+    return {
+      outline: course == "yosemite_dirt_short" ? "" : `track_${course}`,
+      best,
+      name: tileName(courseName(round)),
+      laps: lapsText(round),
+      help: roundText(round) + ". " + (best >= 1 && best <= 4 ? text(`best_${best}`) + " " : "") + (ev.rounds.length > 1 ? text("tileHelp") : ""),
+    };
+  });
+}
+
+// All that stands still when the courses move, in eventHead and wayPlaces.
+function layOut(ev: EventDef): void {
+  const draw: Shape[] = [
+    words(ev.name, 22.0, 27.5, 20, INK, "left", 250.0),
+    words(text(`hall_${ev.hall}`), 432.0, 27.0, 16, INK, "right", 150.0),
+    image(ev.hall == "bounty" ? `photo_${ev.id.split("_w")[0]}` : `photo_${ev.id}`, 20.0, 44.0, 224.0, 104.0),
+    block(250.0, 128.0, 210.0, 20.0, eventFits ? "#1d3a28" : "#3a2020"),
+    block(250.0, 128.0, 3.0, 20.0, eventFits ? "#6fdc8c" : "#ff7b6b"),
+    words(eventReady, 259.0, 142.0, 13, eventFits ? "#6fdc8c" : "#ff9d90", "left", 194.0),
+  ];
+  for (let i = 0; i < eventFacts.length; i++) {
+    const y: float = 59.5 + i.toFloat() * 16.2;
+    draw.push(words(eventFacts[i][0], 259.0, y, 14, DIM, "left", 84.0));
+    draw.push(words(eventFacts[i][1], 451.0, y, 14, eventFacts[i][2], "right", 106.0));
+  }
+  wayPlaces = [];
+  for (let i = 0; i < eventWays.length; i++) {
+    const x: float = 20.0 + i.toFloat() * 149.33;
+    draw.push(image("button", x, 218.0, 141.33, 24.0));
+    draw.push(words(eventWays[i].label, x + 11.0, 235.0, 16, INK, "left", 120.0));
+    wayPlaces.push({
+      id: eventWays[i].id, x: Math.round(x), y: 218, width: 141, height: 24,
+      draw: [
+        image("button_on", x, 218.0, 141.33, 24.0),
+        words(eventWays[i].label, x + 11.0, 235.0, 16, BLACK, "left", 120.0),
+        helpLine(eventWays[i].help),
+      ],
+    });
+  }
+  eventHead = draw;
+  eventTiles = tilesOf(ev);
+}
+
+function eventItem(ev: EventDef, chosen: string): FreePage {
+  const count: int = eventTiles.length;
+  const draw: Shape[] = eventHead.slice();
+  const places: MapPlace[] = [{ id: "exit", x: 444, y: 11, width: 20, height: 20 }];
+  for (let i = firstTile; i < count && i < firstTile + SHOWN; i++) {
+    const tile = eventTiles[i];
+    const x: float = 20.0 + (i - firstTile).toFloat() * TILE;
+    draw.push(image("tile", x, 154.0, 105.5, 58.0));
+    if (tile.outline != "") {
+      draw.push(image(tile.outline, x + 3.0, 155.0, 46.0, 33.0));
+    }
+    if (tile.best >= 1 && tile.best <= 3) {
+      draw.push(image(CUPS[tile.best - 1], x + 66.0, 157.0, 32.0, 29.0));
+    }
+    draw.push(words(tile.name, x + 6.0, 198.0, 11, WHITE, "left", 93.0));
+    draw.push(words(tile.laps, x + 6.0, 208.5, 10, DIM, "left", 93.0));
+    places.push({
+      id: `r${i}`, x: Math.round(x), y: 154, width: 105, height: 58,
+      draw: [
+        block(x, 154.0, 105.5, 1.5, "#a9c9d8"), block(x, 210.5, 105.5, 1.5, "#a9c9d8"),
+        block(x, 154.0, 1.5, 58.0, "#a9c9d8"), block(x + 104.0, 154.0, 1.5, 58.0, "#a9c9d8"),
+        helpLine(tile.help),
+      ],
+    });
+  }
+  if (count > SHOWN) {
+    const part: float = 440.0 / count.toFloat();
+    draw.push(block(20.0, 214.0, 440.0, 1.5, "#26282b"));
+    draw.push(block(20.0 + part * firstTile.toFloat(), 214.0, part * SHOWN.toFloat(), 1.5, INK));
+  }
+  for (const place of wayPlaces) {
+    places.push(place);
+  }
+  return { kind: "map", id: "event", picture: "page_event", frame: false, draw, places, chosen, onPress: (press: MapEvent): void => eventPressed(ev, press), onChoose: (move: MapEvent): void => eventMoved(ev, move) };
+}
+
+function refuseEntry(why: string): void {
+  playSound("cancel", 0.75);
+  ask({ title: text("evRefused"), text: why });
+}
+
+function eventPressed(ev: EventDef, press: MapEvent): void {
+  if (press.place == "exit") {
+    closePage(eventPage);
+  } else if (press.place == "resume") {
+    openActiveChampPage();
+  } else if (press.place == "series") {
+    startChampionshipSeries(ev, refuseEntry);
+  } else if (press.place == "single") {
+    updatePage(eventPage, { items: [eventItem(ev, `r${firstTile}`)] });
+  } else if (press.place == "start") {
+    launchSingleRound(ev, 0, refuseEntry);
+  } else if (press.place == "prize") {
+    openPrizePage(ev);
+  } else {
+    launchSingleRound(ev, numberIn(press.place), refuseEntry);
+  }
+}
+
+// At the last course in view the next one comes in, and the same on the left.
+function eventMoved(ev: EventDef, move: MapEvent): void {
+  const count: int = ev.rounds.length;
+  if (count <= SHOWN || !move.place.startsWith("r") || move.place == "resume") {
+    return;
+  }
+  const at: int = numberIn(move.place);
+  if (at == firstTile + SHOWN - 1 && at < count - 1) {
+    firstTile++;
+  } else if (at == firstTile && firstTile > 0) {
+    firstTile--;
+  } else {
+    return;
+  }
+  updatePage(eventPage, { items: [eventItem(ev, move.place)] });
+}
+
+function openEventPage(ev: EventDef): void {
+  eventWays = waysOf(ev);
+  eventFacts = factsOf(ev);
+  firstTile = 0;
+  eventFits = true;
+  eventReady = text("evLentReady");
+  if (!isLent(ev)) {
+    const cur = drivenCar();
+    const check = checkCarEligibility(cur.ok ? cur.value.carId : "", ev.rules);
+    eventFits = check.eligible;
+    eventReady = check.eligible && check.perf != null ? text("evReady", [check.perf.name, `${check.perf.pp}`]) : check.reasons[0];
+  }
+  layOut(ev);
+  eventPage = openGtPage({ title: ev.name, items: [eventItem(ev, eventWays[0].id)] });
+}
+
+function openPrizePage(ev: EventDef): void {
+  const show = (carId: string): void => {
+    openCarPage({
+      carId,
+      colour: 0,
+      subtitle: text(careerState.prizesClaimed[ev.id] == true ? "prizeHad" : "wayPrize"),
+      backHelp: text("backToEvent"),
+    });
+  };
+  if (ev.prizeMode == "roulette" && ev.roulette != null) {
+    openPage({
+      title: text("rouletteTitle"),
+      subtitle: ev.name,
+      background: "page_dealer",
+      items: [{ kind: "cars", id: "wheel", text: text("rouletteOne"), cars: ev.roulette, onPress: (press): void => show(press.carId) }],
+    });
+  } else if (ev.prizeCar != null) {
+    show(ev.prizeCar);
+  }
+}
+
+// === src/profile_page.ts ===
+// The career's notebook: what is won so far, the halls one by one, and the prize cars.
+
+
+
+
+
+
+
+
+
+
+
+
+
+const HALL_ROWS: int = 5; // halls in view
+const HALL_ROW: float = 43.0;
+
+// The title of the notebook, the day and the money, up to `right`.
+function headOf(title: string, right: float): Shape[] {
+  const money = credits();
+  const today = day();
+  const amount: string = plainCredits(money.ok ? money.value : 0);
+  const date: string = text("day", [`${today.ok ? today.value : 1}`]);
+  const coin: float = right - wide(amount, 15) - 23.0;
+  return [
+    words(title, 29.0, 28.0, 20, PEN, "left", 190.0),
+    words(amount, right, 27.5, 15, PEN, "right"),
+    image("opt_credit", coin, 13.0, 20.0, 16.0),
+    words(date, coin - 6.0, 27.5, 15, PEN, "right"),
+    image("opt_date", coin - 29.0 - wide(date, 15), 13.5, 20.0, 16.0),
+  ];
+}
+
+let profilePage: string = "";
+
+function openProfilePage(): void {
+  checkAndAwardLicenceBonuses();
+  const events = getAllStaticEvents().concat(getWeeklyBounties()).filter((ev: EventDef): boolean => hasCarFor(ev.rules));
+  const cups: int[] = [0, 0, 0];
+  let series: int = 0;
+  let singles: int = 0;
+  for (const ev of events) {
+    const place: int = eventPlace(ev);
+    if (place >= 1 && place <= 3) {
+      cups[place - 1] = cups[place - 1] + 1;
+    }
+    const wins: int = careerState.eventWins[ev.id] ?? 0;
+    if (ev.rounds.length > 1) {
+      series = series + wins;
+    } else {
+      singles = singles + wins;
+    }
+  }
+  const all: string = `${events.length}`;
+  const vouchers: int = careerState.vouchersWanted + careerState.vouchersTuning;
+  const draw: Shape[] = headOf(text("tileProfile"), 418.0).concat([
+    words(text("pfEvents"), 40.0, 57.0, 14, PEN, "left", 130.0),
+    words(`${cups[0]}/${all}`, 232.0, 57.0, 15, PEN, "right"),
+    words(text("pfRaces"), 245.0, 57.0, 14, PEN, "left", 130.0),
+    words(`${careerState.totalCareerWins}/${careerState.totalCareerRaces}`, 450.0, 57.0, 15, PEN, "right"),
+    words(`${text("pfMoney")} ${formatCredits(careerState.totalCareerEarned)}`, 40.0, 81.0, 14, PEN, "left", 290.0),
+    words(`${text("pfVouchers")} ${vouchers}`, 450.0, 81.0, 14, PEN, "right", 110.0),
+    words(text("pfVictories"), 40.0, 105.5, 14, PEN, "left", 400.0),
+    words(text("evSeries"), 71.0, 130.0, 14, PEN, "left", 90.0),
+    words(`${series}`, 234.0, 130.3, 15, PEN, "right"),
+    words(text("pfSingles"), 283.0, 130.0, 14, PEN, "left", 90.0),
+    words(`${singles}`, 445.0, 130.3, 15, PEN, "right"),
+    words(`${text("pfTrophies")} ${cups[0] + cups[1] + cups[2]}/${all}`, 40.0, 161.0, 14, PEN, "left", 340.0),
+    words(text("pfLicences", [`${getLicencePayoutBonusPct()}`]), 40.0, 217.5, 14, PEN, "left", 334.0),
+  ]);
+  for (let i = 0; i < 3; i++) {
+    draw.push(words(`${cups[i]}`, 140.0 + 112.0 * i.toFloat(), 186.2, 15, PEN, "right"));
+  }
+  const licences = scanLicenceStatus();
+  for (let i = 0; i < licences.length && i < 5; i++) {
+    const one = licences[licences.length - 1 - i]; // the highest first
+    draw.push(words(`${one.blocksDone}/${one.def.blocks.length}`, 89.0 + 69.0 * i.toFloat(), 242.2, 15, PEN, "right", 28.0));
+  }
+  const waiting: int = careerState.owedCars.length;
+  const opened = openPage({
+    title: text("tileProfile"),
+    items: [
+      {
+        kind: "map",
+        id: "profile",
+        picture: "page_profile",
+        frame: false,
+        draw,
+        chosen: "cars",
+        places: [
+          { id: "exit", x: 426, y: 11, width: 38, height: 20 },
+          { id: "cars", x: 391, y: 148, width: 68, height: 68, draw: bubble(waiting > 0 ? text("pfCarsWait", [`${waiting}`]) : text("pfCars"), 424.0, 160.0) },
+          { id: "halls", x: 402, y: 220, width: 48, height: 40, draw: bubble(text("pfHalls"), 426.0, 224.0) },
+        ],
+        onPress: (press: MapEvent): void => {
+          if (press.place == "exit") {
+            closePage(profilePage);
+          } else if (press.place == "cars") {
+            openPrizeCars();
+          } else {
+            openHallsPage();
+          }
+        },
+      },
+    ],
+  });
+  if (opened.ok) {
+    profilePage = opened.value;
+  }
+}
+
+// ---- the halls
+
+// What a hall's row says, worked out once for the page: a held key goes through the list fast.
+interface HallRow {
+  readonly won: string;
+  readonly medals: string;
+  readonly next: string;
+}
+
+let hallsPage: string = "";
+let hallsHead: Shape[] = [];
+let hallRows: HallRow[] = [];
+let firstHall: int = 0;
+
+function rowOf(hall: HallMeta): HallRow {
+  const events = getEventsForHall(hall.id).filter((ev: EventDef): boolean => hasCarFor(ev.rules));
+  const next = events.find((ev: EventDef): boolean => eventPlace(ev) != 1);
+  return {
+    won: `${events.filter((ev: EventDef): boolean => eventPlace(ev) == 1).length}/${events.length}`,
+    medals: medalsText(events),
+    next: next == null ? text("hallDone") : text("hallNext", [next.name]),
+  };
+}
+
+function medalsText(events: EventDef[]): string {
+  const cups: int[] = [0, 0, 0];
+  for (const ev of events) {
+    const place: int = eventPlace(ev);
+    if (place >= 1 && place <= 3) {
+      cups[place - 1] = cups[place - 1] + 1;
+    }
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    if (cups[i] > 0) {
+      parts.push(text(`medal_${i + 1}`, [`${cups[i]}`]));
+    }
+  }
+  return parts.length > 0 ? parts.join(", ") : text("medalNone");
+}
+
+function hallsOf(chosen: string): FreePage {
+  const draw: Shape[] = hallsHead.slice();
+  const places: MapPlace[] = [{ id: "exit", x: 444, y: 11, width: 20, height: 20 }];
+  for (let i = firstHall; i < HALLS.length && i < firstHall + HALL_ROWS; i++) {
+    const hall: HallMeta = HALLS[i];
+    const y: float = 40.0 + (i - firstHall).toFloat() * HALL_ROW;
+    const { won, medals, next } = hallRows[i];
+    const dots: float = 27.0 + wide(won, 14);
+    draw.push(words(won, 24.0, y + 15.0, 14, PEN));
+    draw.push(words(". . . . .", dots, y + 13.0, 12, PENCIL, "left", 84.0 - dots));
+    const across: float = 37.0 * hall.width.toFloat() / hall.height.toFloat();
+    const high: float = across > 42.0 ? 37.0 * 42.0 / across : 37.0;
+    const wideIcon: float = across > 42.0 ? 42.0 : across;
+    draw.push(image(`hall_${hall.id}`, 109.0 - wideIcon / 2.0, y + 17.5 - high / 2.0, wideIcon, high));
+    draw.push(words(text(`hall_${hall.id}`), 136.0, y + 15.0, 15, PEN, "left", 160.0));
+    draw.push(words(medals, 136.0, y + 30.0, 13, PENCIL, "left", 310.0));
+    draw.push(words(next, 452.0, y + 15.0, 13, PENCIL, "right", 150.0));
+    draw.push(image("rule", 134.0, y + 35.5, 322.0, 3.4));
+    places.push({ id: hall.id, x: 84, y: Math.round(y), width: 372, height: 40, draw: [block(130.0, y + 1.0, 2.0, 33.0, "#3da5d9")] });
+  }
+  const part: float = 212.0 / HALLS.length.toFloat();
+  draw.push(block(465.0, 44.0, 4.0, 212.0, "#a9a9a9"));
+  draw.push(block(465.0, 44.0 + part * firstHall.toFloat(), 4.0, part * HALL_ROWS.toFloat(), "#5b5b5b"));
+  return {
+    kind: "map", id: "halls", picture: "page_halls", frame: false, draw, places, chosen,
+    onChoose: (move: MapEvent): void => {
+      const at: int = HALLS.findIndex((hall: HallMeta): boolean => hall.id == move.place);
+      if (at == firstHall + HALL_ROWS - 1 && at < HALLS.length - 1) {
+        firstHall++;
+      } else if (at == firstHall && firstHall > 0) {
+        firstHall--;
+      } else {
+        return;
+      }
+      updatePage(hallsPage, { items: [hallsOf(move.place)] });
+    },
+    onPress: (press: MapEvent): void => {
+      if (press.place == "exit") {
+        closePage(hallsPage);
+      } else {
+        openHallPage(press.place);
+      }
+    },
+  };
+}
+
+function openHallsPage(): void {
+  firstHall = 0;
+  hallsHead = headOf(text("pfHalls"), 436.0);
+  hallRows = HALLS.map((hall: HallMeta): HallRow => rowOf(hall));
+  const opened = openPage({ title: text("pfHalls"), items: [hallsOf(HALLS[0].id)] });
+  if (opened.ok) {
+    hallsPage = opened.value;
+  }
+}
+
+// ---- the prize cars
+
+function openPrizeCars(): void {
+  const items: PageItem[] = [];
+  const show = (carId: string): void => {
+    openCarPage({ carId, colour: 0, subtitle: text("wayPrize"), backHelp: text("backToCars") });
+  };
+  if (careerState.owedCars.length > 0) {
+    items.push({ kind: "cars", id: "owed", text: text("carsOwed"), cars: careerState.owedCars, onPress: (press): void => show(press.carId) });
+  }
+  if (careerState.prizeVault.length > 0) {
+    const newest: string[] = careerState.prizeVault.slice(-200);
+    newest.reverse();
+    items.push({ kind: "cars", id: "vault", text: text("carsWon", [`${careerState.prizeVault.length}`]), cars: newest, onPress: (press): void => show(press.carId) });
+  }
+  if (items.length == 0) {
+    items.push({ kind: "label", text: text("carsNone") });
+  }
+  openPage({ title: text("pfCars"), background: "page_dealer", items });
+}
+
+// === src/used_page.ts ===
+// The used car dealer: the day's cars by price, orders for a kind of car, and the way to sell one's own.
+
+
+
+
+
+
+
+
+
+
+
+const PRICE_STEPS: int[] = [10000, 20000, 40000, 80000];
+
+let usedPage: string = "";
+
+function moneyNow(): string {
+  const money = credits();
+  return formatCredits(money.ok ? money.value : 0);
+}
+
+function today(): int {
+  const now = day();
+  return now.ok ? now.value : 1;
+}
+
+function askYesNo(title: string, what: string, yes: () => void): void {
+  ask({
+    title,
+    text: what,
+    buttons: [text("yes"), text("no")],
+    onAnswer: (answer: AnswerEvent): void => {
+      if (answer.button == 0) {
+        yes();
+      }
+    },
+  });
+}
+
+// The page anew, after a car came or went.
+function reopenUsedCars(told: string): void {
+  closePage(usedPage);
+  openUsedCarsPage();
+  ask({ title: text("tileUsed"), text: told });
+}
+
+function priceGroup(step: int): string {
+  if (step == 0) {
+    return text("priceUnder", [formatCredits(PRICE_STEPS[0])]);
+  }
+  if (step == PRICE_STEPS.length) {
+    return text("priceOver", [formatCredits(PRICE_STEPS[step - 1])]);
+  }
+  return text("priceFromTo", [formatCredits(PRICE_STEPS[step - 1]), formatCredits(PRICE_STEPS[step])]);
+}
+
+function openUsedCarsPage(): void {
+  refreshUsedLotIfNeeded();
+  const items: PageItem[] = [];
+  if (wantedState.active) {
+    items.push(wantedItem());
+  }
+  for (let step = 0; step <= PRICE_STEPS.length; step++) {
+    const least: int = step == 0 ? 0 : PRICE_STEPS[step - 1];
+    const most: int = step == PRICE_STEPS.length ? 999999999 : PRICE_STEPS[step];
+    const group = usedLotState.listings.filter((one: UsedCarListing): boolean => !one.sold && one.price >= least && one.price < most);
+    if (group.length > 0) {
+      items.push({
+        kind: "cars",
+        id: `price${step}`,
+        text: priceGroup(step),
+        cars: group.map((one: UsedCarListing): string => one.carId),
+        onPress: (press): void => openUsedCar(press.carId),
+      });
+    }
+  }
+  items.push({ kind: "heading", text: text("usedMore") });
+  if (!wantedState.active) {
+    items.push({
+      kind: "button",
+      id: "order",
+      text: text("order"),
+      value: careerState.vouchersWanted > 0 ? text("free") : formatCredits(WANTED_FINDER_FEE),
+      help: text("orderHelp"),
+      onPress: (): void => openOrderPage(),
+    });
+  }
+  const cur = drivenCar();
+  if (cur.ok && cur.value.carId != "") {
+    const { carId, name } = cur.value;
+    const spec = carSpec(carId);
+    const value: string = formatCredits(spec.ok && spec.value.sellPrice > 0 ? spec.value.sellPrice : 2500);
+    const paint: string = ownedColours(carId).length > 1 ? ` (${colourName(carId, drivenColour(carId))})` : "";
+    items.push({
+      kind: "button",
+      id: "sell",
+      text: text("sell", [name + paint]),
+      value,
+      help: text("sellHelp"),
+      onPress: (): void => askYesNo(text("sellTitle"), text("sellAsk", [name + paint, value]), (): void => reopenUsedCars(sellCurrentCarWithValue(carId))),
+    });
+  }
+  const opened = openPage({
+    title: text("tileUsed"),
+    subtitle: `${text("day", [`${today()}`])}   ${moneyNow()}`,
+    background: "page_dealer",
+    items,
+  });
+  if (opened.ok) {
+    usedPage = opened.value;
+  }
+}
+
+function openUsedCar(carId: string): void {
+  const at: int = usedLotState.listings.findIndex((one: UsedCarListing): boolean => one.carId == carId && !one.sold);
+  if (at < 0) {
+    return;
+  }
+  const one = usedLotState.listings[at];
+  const price: string = formatCredits(one.price);
+  let page: string = "";
+  page = openCarPage({
+    carId,
+    colour: one.colour,
+    subtitle: price,
+    rows: [
+      [text("figKm"), `${formatKm(one.mileageKm)} km`],
+      [text("figUsed"), `${price} (-${one.discountPct}%)`],
+    ],
+    buyHelp: text("buyHelp", [formatKm(one.mileageKm), moneyNow()]),
+    onBuy: (): void => askYesNo(text("buyTitle"), text("buyAsk", [carName(carId), price]), (): void => {
+      const told: string = buyUsedListing(at);
+      closePage(page);
+      reopenUsedCars(told);
+    }),
+    backHelp: text("backToUsed"),
+  });
+}
+
+function formatKm(km: int): string {
+  return `${Math.floor(km.toFloat() / 1000.0)},${`${km % 1000}`.padStart(3, "0")}`;
+}
+
+// ---- orders
+
+function wantedItem(): PageItem {
+  const ready: boolean = today() >= wantedState.readyDay;
+  return {
+    kind: "button",
+    id: "wanted",
+    text: ready ? text("orderReady", [carName(wantedState.carId)]) : text("orderWaits", [wantedState.categoryLabel]),
+    value: ready ? formatCredits(wantedState.price) : text("day", [`${wantedState.readyDay}`]),
+    help: text(ready ? "orderReadyHelp" : "orderWaitsHelp"),
+    onPress: (): void => {
+      if (!ready) {
+        ask({ title: text("order"), text: text("orderComes", [`${wantedState.readyDay}`]) });
+        return;
+      }
+      const { carId, colour, price } = wantedState;
+      let page: string = "";
+      page = openCarPage({
+        carId,
+        colour,
+        subtitle: formatCredits(price),
+        buyHelp: text("orderReadyHelp"),
+        onBuy: (): void => askYesNo(text("buyTitle"), text("buyAsk", [carName(carId), formatCredits(price)]), (): void => {
+          const told: string = claimWantedCar();
+          closePage(page);
+          reopenUsedCars(told);
+        }),
+        backHelp: text("backToUsed"),
+      });
+    },
+  };
+}
+
+function openOrderPage(): void {
+  const free: boolean = careerState.vouchersWanted > 0;
+  const fee: string = free ? text("free") : formatCredits(WANTED_FINDER_FEE);
+  let page: string = "";
+  const opened = openPage({
+    title: text("order"),
+    subtitle: moneyNow(),
+    background: "page_dealer",
+    help: text("orderHelp"),
+    items: WANTED_PRESETS.map((preset: WantedPreset): PageItem => ({
+      kind: "button",
+      id: preset.id,
+      text: preset.label,
+      value: fee,
+      onPress: (): void => {
+        const told: string = placeWantedRequest(preset, free);
+        closePage(page);
+        reopenUsedCars(told);
+      },
+    })),
+  });
+  if (opened.ok) {
+    page = opened.value;
+  }
+}
+
+// === src/tuning_page.ts ===
+// The Tuning Shop: the car turning on the left, its figures on the right, and below a field for each kind of part. The
+// fields open like the game's pull-down lists.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+interface Choice {
+  readonly label: string;
+  readonly help: string;
+  readonly pick: () => void;
+}
+
+interface Field {
+  readonly label: string;
+  readonly value: string;
+  readonly help: string;
+  readonly choices: Choice[];
+}
+
+const COLUMN: float = 149.33;
+const FIELD_ROWS: int = 2; // in view
+// The kinds of parts, in the order of the fields.
+const PART_FIELDS: string[] = ["tire", "exhaust", "forcedInd", "engineStage", "weightStage", "suspension", "brakes", "intake", "ecu", "aero", "nos"];
+
+let tuningPage: string = "";
+let tuningCar: string = "";
+let fields: Field[] = [];
+let shopHead: Shape[] = [];
+let firstRow: int = 0;
+let openField: int = -1; // the one whose list is open, -2 for the car's colours
+
+function refreshTuning(chosen: string): void {
+  fields = fieldsOf(tuningCar);
+  shopHead = headOfShop();
+  updatePage(tuningPage, { car: tuningCarOf(), items: [tuningItem(chosen)] });
+}
+
+function afterWork(told: string): void {
+  const at: string = `f${openField}`;
+  openField = -1;
+  refreshTuning(at);
+  if (told != "") {
+    ask({ title: text("tileTuning"), text: told });
+  }
+}
+
+function pay(title: string, cost: string, work: () => string): void {
+  ask({
+    title,
+    text: text("payAsk", [title, cost]),
+    buttons: [text("yes"), text("no")],
+    onAnswer: (answer: AnswerEvent): void => {
+      if (answer.button == 0) {
+        afterWork(work());
+      }
+    },
+  });
+}
+
+function partChoices(carId: string, tune: CarTuneState, field: string): Choice[] {
+  const free: boolean = careerState.vouchersTuning > 0;
+  const parts = TUNING_PARTS.filter((part: TuningPartDef): boolean => part.field == field);
+  const out: Choice[] = [];
+  if (field != "tire") {
+    out.push({
+      label: text("partStock"),
+      help: text("partStockHelp"),
+      pick: (): void => {
+        for (const part of parts) {
+          if (partEquipped(tune, part)) {
+            setPartEquipped(tune, part, false);
+          }
+        }
+        saveTunes();
+        syncNativeGarageSetup(carId);
+        playSound("ok", 0.7);
+        afterWork("");
+      },
+    });
+  }
+  for (const part of parts) {
+    const owned: boolean = partOwned(tune, part.id);
+    const cost: string = free ? text("free") : formatCredits(part.cost);
+    out.push({
+      label: owned ? text(`part_${part.id}`) : `${text(`part_${part.id}`)}, ${cost}`,
+      help: part.desc,
+      pick: (): void => {
+        if (!owned) {
+          pay(part.name, cost, (): string => buyOrTogglePart(carId, part, free));
+        } else if (partEquipped(tune, part)) {
+          afterWork("");
+        } else {
+          buyOrTogglePart(carId, part, false);
+          afterWork("");
+        }
+      },
+    });
+  }
+  return out;
+}
+
+function fieldsOf(carId: string): Field[] {
+  const tune = getCarTune(carId);
+  const perf = evaluateCarPerf(carId);
+  const out: Field[] = [];
+  for (const field of PART_FIELDS) {
+    const on = TUNING_PARTS.find((part: TuningPartDef): boolean => part.field == field && partEquipped(tune, part));
+    out.push({
+      label: text(`field_${field}`),
+      value: on == null ? text("partStock") : text(`part_${on.id}`),
+      help: on == null ? text("fieldHelp") : `${on.name}: ${on.desc}`,
+      choices: partChoices(carId, tune, field),
+    });
+  }
+  const oil: string = formatCredits(OIL_CHANGE_COST);
+  out.push({
+    label: text("field_oil"),
+    value: text(`oil_${perf == null ? 1 : perf.oilFactor > 1.02 ? 0 : perf.oilFactor >= 0.99 ? 1 : perf.oilFactor >= 0.96 ? 2 : 3}`),
+    help: text("oilHelp"),
+    choices: [{ label: `${text("oilChange")}, ${oil}`, help: text("oilHelp"), pick: (): void => pay(text("oilChange"), oil, (): string => performOilChange(carId)) }],
+  });
+  const body: string = formatCredits(CHASSIS_REFRESH_COST);
+  out.push({
+    label: text("field_chassis"),
+    value: text(`body_${perf == null || perf.chassisFactor >= 0.99 ? 0 : perf.chassisFactor >= 0.96 ? 1 : 2}`),
+    help: text("bodyHelp"),
+    choices: [{ label: `${text("bodyWork")}, ${body}`, help: text("bodyHelp"), pick: (): void => pay(text("bodyWork"), body, (): string => performChassisRefresh(carId)) }],
+  });
+  const steps: Choice[] = [];
+  for (let level = 0; level <= 10; level++) {
+    steps.push({
+      label: level == 0 ? text("off") : `${level}`,
+      help: text("tractionHelp"),
+      pick: (): void => {
+        tune.traction = level;
+        saveTunes();
+        syncNativeGarageSetup(carId);
+        afterWork("");
+      },
+    });
+  }
+  out.push({ label: text("field_traction"), value: tune.traction == 0 ? text("off") : `${tune.traction}`, help: text("tractionHelp"), choices: steps });
+  out.push({
+    label: text("field_all"),
+    value: text(perf != null && perf.isStock ? "partStock" : "partsTuned"),
+    help: text("allHelp"),
+    choices: [{
+      label: text("allStock"),
+      help: text("allHelp"),
+      pick: (): void => {
+        for (const part of TUNING_PARTS) {
+          if (part.field != "tire" && partEquipped(tune, part)) {
+            setPartEquipped(tune, part, false);
+          }
+        }
+        saveTunes();
+        playSound("ok", 0.7);
+        afterWork("");
+      },
+    }],
+  });
+  return out;
+}
+
+function tuningCarOf(): PageCar {
+  return { carId: tuningCar, colour: drivenColour(tuningCar), x: 20, y: 44, width: 216, height: 108 };
+}
+
+function colourChoices(): Choice[] {
+  return ownedColours(tuningCar).map((colour: int): Choice => ({
+    label: colourName(tuningCar, colour),
+    help: text("whichCarHelp"),
+    pick: (): void => {
+      chooseColour(tuningCar, colour);
+      openField = -1;
+      refreshTuning("which");
+    },
+  }));
+}
+
+// The title and the car's figures: they change only with the car or its parts.
+function headOfShop(): Shape[] {
+  const perf = evaluateCarPerf(tuningCar);
+  const spec = carSpec(tuningCar);
+  const money = credits();
+  const draw: Shape[] = [
+    words(text("tileTuning"), 22.0, 27.5, 20, PALE, "left", 240.0),
+    words(formatCredits(money.ok ? money.value : 0), 432.0, 27.0, 15, PALE, "right", 160.0),
+  ];
+  if (perf != null && spec.ok) {
+    draw.push(words(`${perf.effectivePs} PS`, 234.0, 58.0, 16, PALE, "right"));
+    draw.push(words(perf.name, 22.0, 150.0, 15, PALE, "left", 212.0));
+    if (ownedColours(tuningCar).length > 1) {
+      draw.push(words(colourName(tuningCar, drivenColour(tuningCar)), 22.0, 57.0, 13, SOFT, "left", 150.0));
+    }
+    const rows: string[][] = [
+      [text("figPoints"), `${perf.pp} PP`],
+      [text("figWeight"), `${thousands(perf.effectiveKg)} kg`],
+      [text("figDrive"), spec.value.drivetrain == "" ? "-" : spec.value.drivetrain],
+      [text("field_oil"), fields[PART_FIELDS.length].value],
+      [text("field_chassis"), fields[PART_FIELDS.length + 1].value],
+    ];
+    for (let i = 0; i < rows.length; i++) {
+      const y: float = 60.5 + i.toFloat() * 20.4;
+      draw.push(words(rows[i][0], 254.0, y, 14, PALE, "left", 100.0));
+      draw.push(words(rows[i][1], 451.0, y, 15, INK, "right", 92.0));
+    }
+  }
+  return draw;
+}
+
+function tuningItem(chosen: string): FreePage {
+  const several: boolean = ownedColours(tuningCar).length > 1;
+  const draw: Shape[] = shopHead.slice();
+  const places: MapPlace[] = [];
+  const allRows: int = Math.floor((fields.length + 2).toFloat() / 3.0);
+  for (let i = firstRow * 3; i < fields.length && i < (firstRow + FIELD_ROWS) * 3; i++) {
+    const x: float = 20.0 + (i % 3).toFloat() * COLUMN;
+    const y: float = 158.0 + (Math.floor(i.toFloat() / 3.0) - firstRow).toFloat() * 42.0;
+    draw.push(words(fields[i].label, x + 8.0, y + 14.5, 13, PALE, "left", 125.0));
+    draw.push(words(fields[i].value, x + 111.0, y + 33.0, 14, INK, "right", 98.0));
+    if (openField == -1) {
+      places.push({
+        id: `f${i}`, x: Math.round(x), y: Math.round(y), width: 141, height: 40,
+        draw: [image("field_on", x + 117.33, y + 19.0, 18.0, 18.0), helpLine(fields[i].help, PALE)],
+      });
+    }
+  }
+  draw.push(block(465.0, 44.0 + 198.0 * firstRow.toFloat() / allRows.toFloat(), 4.0, 198.0 * FIELD_ROWS.toFloat() / allRows.toFloat(), INK));
+  if (openField == -1) {
+    places.push({ id: "exit", x: 444, y: 11, width: 20, height: 20 });
+    if (several) {
+      places.push({ id: "which", x: 22, y: 62, width: 200, height: 76, draw: [helpLine(text("whichCarHelp"), PALE)] });
+    }
+  } else {
+    drawList(draw, places);
+  }
+  return { kind: "map", id: "tuning", picture: "page_tuning", frame: false, draw, places, chosen, onPress: tuningPressed, onChoose: tuningMoved };
+}
+
+// The open list: over its field if it fits there, as the game's lists.
+function drawList(draw: Shape[], places: MapPlace[]): void {
+  const colours: boolean = openField == -2;
+  const choices = colours ? colourChoices() : fields[openField].choices;
+  const step: float = choices.length <= 8 ? 22.0 : 17.0;
+  const tall: float = step * choices.length.toFloat();
+  const x: float = colours ? 60.0 : 26.0 + (openField % 3).toFloat() * COLUMN;
+  const field: float = colours ? 176.0 : 177.0 + (Math.floor(openField.toFloat() / 3.0) - firstRow).toFloat() * 42.0;
+  const top: float = field - tall > 44.0 ? field - tall : 44.0;
+  draw.push(block(x - 1.2, top - 1.2, 131.4, tall + 2.4, "#9b9b9b"));
+  for (let i = 0; i < choices.length; i++) {
+    const y: float = top + i.toFloat() * step;
+    const base: float = y + step / 2.0 + 5.0;
+    draw.push(block(x, y, 129.0, step, i % 2 == 0 ? "#1a1a1a" : "#0c0c0c"));
+    draw.push(words(choices[i].label, x + 9.0, base, 14, PALE, "left", 113.0));
+    places.push({
+      id: `c${i}`, x: Math.round(x), y: Math.round(y), width: 129, height: step.toInt(),
+      draw: [image("button_on", x, y, 129.0, step), words(choices[i].label, x + 9.0, base, 14, BLACK, "left", 113.0), helpLine(choices[i].help, PALE)],
+    });
+  }
+}
+
+function closeList(): void {
+  const at: string = openField == -2 ? "which" : `f${openField}`;
+  openField = -1;
+  updatePage(tuningPage, { items: [tuningItem(at)] });
+}
+
+function tuningPressed(press: MapEvent): void {
+  if (press.place == "exit") {
+    closePage(tuningPage);
+  } else if (press.place.startsWith("c")) {
+    const at: int = numberIn(press.place);
+    if (openField == -2) {
+      colourChoices()[at].pick();
+    } else {
+      fields[openField].choices[at].pick();
+    }
+  } else {
+    openField = press.place == "which" ? -2 : numberIn(press.place);
+    updatePage(tuningPage, { items: [tuningItem("c0")] });
+  }
+}
+
+// The next row of fields comes in when the last one in view is reached, and the same above.
+function tuningMoved(move: MapEvent): void {
+  if (openField != -1 || !move.place.startsWith("f")) {
+    return;
+  }
+  const row: int = Math.floor(numberIn(move.place).toFloat() / 3.0);
+  const rows: int = Math.floor((fields.length + 2).toFloat() / 3.0);
+  if (row == firstRow + FIELD_ROWS - 1 && row < rows - 1) {
+    firstRow++;
+  } else if (row == firstRow && firstRow > 0) {
+    firstRow--;
+  } else {
+    return;
+  }
+  updatePage(tuningPage, { items: [tuningItem(move.place)] });
+}
+
+function openTuningShopPage(): void {
+  const cur = drivenCar();
+  if (!cur.ok || cur.value.carId == "") {
+    ask({ title: text("tileTuning"), text: text("tuningNoCar") });
+    return;
+  }
+  tuningCar = cur.value.carId;
+  firstRow = 0;
+  openField = -1;
+  fields = fieldsOf(tuningCar);
+  shopHead = headOfShop();
+  const opened = openPage({
+    title: text("tileTuning"),
+    car: tuningCarOf(),
+    items: [tuningItem("f0")],
+    onBack: (): void => {
+      if (openField != -1) {
+        closeList();
+      } else {
+        closePage(tuningPage);
+      }
+    },
+  });
+  if (opened.ok) {
+    tuningPage = opened.value;
+  }
+}
+
 // === src/ui.ts ===
-// The pages of the 4 main menu tiles and the mod's settings.
-
-
-
+// GT Mode: the world map, the halls and a running championship; and the mod's settings.
 
 
 
@@ -3761,19 +5059,6 @@ function moneyText(): string {
 function dayText(): string {
   const d = day();
   return d.ok ? `Day ${d.value}` : "Day 1";
-}
-
-function currentCarBanner(): string {
-  const cur = drivenCar();
-  if (!cur.ok || cur.value.carId == "") {
-    return "No car selected (choose one in Single Player / Garage)";
-  }
-  const perf = evaluateCarPerf(cur.value.carId);
-  if (perf == null) {
-    return cur.value.name;
-  }
-  const tShort = TIRE_SHORT[perf.tire] ?? perf.tire;
-  return `${perf.name} | ${perf.pp} PP | ${perf.effectivePs} PS | ${tShort}`;
 }
 
 // =========================================================================
@@ -3887,7 +5172,7 @@ function openHallPage(hallId: string): void {
           const ev = findEventById(press.card);
           if (ev != null) {
             lastCards[hallId] = ev.id;
-            openEventDetailPage(ev);
+            openEventPage(ev);
           }
         },
       },
@@ -3910,111 +5195,6 @@ function cardHelp(ev: EventDef, car: CarPerfSummary | nil): string {
   }
   const check = checkCarEligibility(car.carId, ev.rules, car);
   return check.eligible ? `You can enter with your ${car.name}` : `Your car cannot enter: ${check.reasons[0]}`;
-}
-
-function openEventDetailPage(ev: EventDef): void {
-  const prizes = scaledPrizes(ev.basePrize);
-  const champBonus = ev.champBonus > 0 ? scaledPrizes(ev.champBonus)[0] : 0;
-  const cur = drivenCar();
-  const curId: string = cur.ok ? cur.value.carId : "";
-  const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
-  const check = isLoaner ? null : checkCarEligibility(curId, ev.rules);
-  let detailPageId: string = "";
-
-  const items: PageItem[] = [];
-  items.push({ kind: "heading", text: `#${ev.num} ${ev.name} (${ev.origin})` });
-  if (ev.note != null && ev.note != "") {
-    items.push({ kind: "label", text: ev.note });
-  }
-
-  const maxTireLabel = TIRE_LABELS[ev.rules.maxTire] ?? ev.rules.maxTire;
-  const specRows: string[][] = [
-    ["Entry Cap", isLoaner ? "Event Loaner Car Provided" : `Max ${ev.rules.maxPP} PP | Max ${maxTireLabel}`],
-    ["Suggested Tier", `${licenceDisplayName(ev.recommendedLicence)} (Optional - Licences give +Cr bonuses)`],
-    ["1st Place Prize", `${formatCredits(prizes[0])} per round`],
-  ];
-  if (champBonus > 0) {
-    specRows.push(["Series Bonus", `${formatCredits(champBonus)} (Full Championship 1st)`]);
-  }
-  if (ev.prizeMode == "roulette" && ev.roulette != null) {
-    specRows.push(["Prize Car", "GT3 4-Car Prize Roulette!"]);
-  } else if (ev.prizeCar != null) {
-    const sp = carSpec(ev.prizeCar);
-    const claimed = careerState.prizesClaimed[ev.id] == true ? " (Claimed)" : " (Once-Only)";
-    specRows.push(["Prize Car", `${sp.ok ? sp.value.name : ev.prizeCar}${claimed}`]);
-  }
-  items.push({ kind: "table", id: "event_info", rows: specRows });
-
-  if (!isLoaner && check != null) {
-    if (check.eligible) {
-      items.push({ kind: "label", text: `ELIGIBLE: ${currentCarBanner()}` });
-    } else {
-      items.push({ kind: "label", text: `INELIGIBLE: ${check.reasons.join(" | ")}` });
-    }
-  }
-
-  const showErr = (msg: string): void => {
-    playSound("cancel", 0.75);
-    if (detailPageId != "") {
-      updatePage(detailPageId, { help: msg });
-    }
-    ask({ title: "Cannot Enter Event", text: msg });
-  };
-
-  if (activeChamp != null && activeChamp.eventId == ev.id) {
-    items.push({
-      kind: "button",
-      id: "resume_champ",
-      text: "Continue the Championship",
-      value: `Rd ${activeChamp.roundIndex + 1}/${ev.rounds.length} (${activeChamp.playerPoints} pts)`,
-      picture: "trophy_gold",
-      help: "Standings, the next round, or give up the series.",
-      onPress: (): void => openActiveChampPage(),
-    });
-  } else if (ev.rounds.length > 1 && ev.kind == "cup") {
-    items.push({ kind: "heading", text: "Dual Entry: Full Championship Series" });
-    items.push({
-      kind: "button",
-      id: "enter_champ",
-      text: `Enter Full ${ev.rounds.length}-Round Championship`,
-      value: champBonus > 0 ? `+${formatCredits(champBonus)}` : "Prize Car",
-      picture: "trophy_gold",
-      help: "Run all rounds in sequence for points, Series Bonus Cr, and the Prize Car.",
-      onPress: (): void => startChampionshipSeries(ev, showErr),
-    });
-  }
-
-  items.push({ kind: "heading", text: ev.rounds.length > 1 ? "Dual Entry: Individual Rounds" : "Start Event" });
-  for (let i = 0; i < ev.rounds.length; i++) {
-    const rd = ev.rounds[i];
-    const best = bestPositionForRound(ev.id, rd.id);
-    const medal = best == 1 ? "GOLD" : best == 2 ? "SILVER" : best == 3 ? "BRONZE" : "New";
-    const moodTag = rd.mood != null && rd.mood != "day" ? ` [${rd.mood}]` : "";
-    items.push({
-      kind: "button",
-      id: `rd_${i}`,
-      text: `R${i + 1}: ${roundText(rd)}${moodTag}`,
-      value: medal,
-      help: `Launch Round ${i + 1} standalone.`,
-      onPress: (): void => launchSingleRound(ev, i, showErr),
-    });
-  }
-
-  if (ev.prizeMode == "roulette" && ev.roulette != null) {
-    items.push({ kind: "heading", text: "4-Car Roulette Pool" });
-    items.push({ kind: "cars", id: "roulette_pool", cars: ev.roulette, onPress: (): void => {} });
-  } else if (ev.prizeCar != null) {
-    items.push({ kind: "heading", text: "Milestone Prize Car" });
-    items.push({ kind: "cars", id: "prize_preview", cars: [ev.prizeCar], onPress: (): void => {} });
-  }
-
-  detailPageId = openGtPage({
-    title: ev.name,
-    subtitle: `${ev.rounds.length} Round(s) | ${moneyText()}`,
-    background: "menu",
-    help: "Launch a single round or the full championship series.",
-    items,
-  });
 }
 
 function openActiveChampPage(): void {
@@ -4089,492 +5269,6 @@ function openActiveChampPage(): void {
 }
 
 // =========================================================================
-// TILE 2: PAGE 2 USED CAR DEALERSHIP
-// =========================================================================
-function openUsedCarsPage(): void {
-  refreshUsedLotIfNeeded();
-  const d = day();
-  const today: int = d.ok ? d.value : 1;
-  const items: PageItem[] = [];
-
-  // Wanted / Request Slot Banner
-  items.push({ kind: "heading", text: "Wanted / Request Slot (No RNG Soft-Locks)" });
-  if (wantedState.active) {
-    const sp = carSpec(wantedState.carId);
-    const wName = sp.ok ? sp.value.name : wantedState.carId;
-    const ready: boolean = today >= wantedState.readyDay;
-    items.push({
-      kind: "button",
-      id: "wanted_slot",
-      text: ready ? `READY: ${wName}` : `Sourcing: ${wantedState.categoryLabel}`,
-      value: ready ? formatCredits(wantedState.price) : `Arrives Day ${wantedState.readyDay}`,
-      picture: "tile_used",
-      help: ready ? "Press to purchase your requested car!" : "Advance 1 day or run a race for delivery.",
-      onPress: (): void => {
-        if (!ready) {
-          ask({ title: "Wanted Order Pending", text: `Your dealer is sourcing your car. Check back on Day ${wantedState.readyDay}.` });
-          return;
-        }
-        ask({
-          title: wName,
-          text: `Buy your Wanted car ${wName} for ${formatCredits(wantedState.price)}?`,
-          buttons: [text("yes"), text("no")],
-          onAnswer: (a: AnswerEvent): void => {
-            if (a.button == 0) {
-              const msg = claimWantedCar();
-              ask({ title: "Used Car Dealership", text: msg });
-              closePage();
-              openUsedCarsPage();
-            }
-          },
-        });
-      },
-    });
-  } else {
-    const feeLabel = careerState.vouchersWanted > 0 ? `FREE (${careerState.vouchersWanted} Voucher)` : formatCredits(WANTED_FINDER_FEE);
-    items.push({
-      kind: "button",
-      id: "wanted_new",
-      text: "Request a Specific Car Class (Wanted Slot)",
-      value: feeLabel,
-      picture: "tile_used",
-      help: "Order a Kei car, Pickup, Muscle, FF/FR/4WD/MR car delivered tomorrow at 45% off.",
-      onPress: (): void => openWantedRequestPage(),
-    });
-  }
-
-  // Featured Car Thumbnail Strip (first 10 unsold cars)
-  const previewCars: string[] = [];
-  const previewMap: int[] = [];
-  for (let i = 0; i < usedLotState.listings.length && previewCars.length < 10; i++) {
-    if (!usedLotState.listings[i].sold) {
-      previewCars.push(usedLotState.listings[i].carId);
-      previewMap.push(i);
-    }
-  }
-  if (previewCars.length > 0) {
-    items.push({ kind: "heading", text: `Today's Featured Lot (${dayText()} - 40-70% Off Retail)` });
-    items.push({
-      kind: "cars",
-      id: "used_thumbs",
-      cars: previewCars,
-      help: "Press a car thumbnail to inspect specs and buy.",
-      onPress: (ev: CarEvent): void => {
-        for (let i = 0; i < usedLotState.listings.length; i++) {
-          if (usedLotState.listings[i].carId == ev.carId) {
-            openUsedCarDetailPage(i);
-            return;
-          }
-        }
-      },
-    });
-  }
-
-  // Full 28-Car Daily Rotating Lot Table
-  items.push({ kind: "heading", text: `Full Daily Inventory (${usedLotState.listings.length} Cars)` });
-  const rows: string[][] = [];
-  for (const item of usedLotState.listings) {
-    const sp = carSpec(item.carId);
-    const name = sp.ok ? sp.value.name : item.carId;
-    const pp = sp.ok ? `${computeStockPP(sp.value)}PP` : "-";
-    const priceStr = item.sold ? "SOLD" : formatCredits(item.price);
-    rows.push([name, pp, `-${item.discountPct}%`, `${item.mileageKm / 1000}k km`, priceStr]);
-  }
-  items.push({
-    kind: "table",
-    id: "used_table",
-    head: ["Car", "PP", "Off", "Miles", "Price"],
-    rows,
-    help: "Press any car to inspect full SpecDB stats and purchase.",
-    onPress: (ev: RowEvent): void => openUsedCarDetailPage(ev.row),
-  });
-
-  // Sell Current Car shortcut
-  const cur = drivenCar();
-  if (cur.ok && cur.value.carId != "") {
-    const curSpec = carSpec(cur.value.carId);
-    const val: int = curSpec.ok && curSpec.value.sellPrice > 0 ? curSpec.value.sellPrice : 2500;
-    const paint: string = ownedColours(cur.value.carId).length > 1 ? colourName(cur.value.carId, drivenColour(cur.value.carId)) : "";
-    items.push({ kind: "heading", text: "Trade-In / Sell Active Car" });
-    items.push({
-      kind: "button",
-      id: "sell_cur",
-      text: `Sell ${cur.value.name}`,
-      value: formatCredits(val),
-      onPress: (): void => {
-        ask({
-          title: "Sell Car?",
-          text: `Sell ${cur.value.name}${paint == "" ? "" : ` (${paint})`} for ${formatCredits(val)}?`,
-          buttons: [text("yes"), text("no")],
-          onAnswer: (a: AnswerEvent): void => {
-            if (a.button == 0) {
-              const msg = sellCurrentCarWithValue(cur.value.carId);
-              ask({ title: "Trade-In", text: msg });
-              closePage();
-              openUsedCarsPage();
-            }
-          },
-        });
-      },
-    });
-  }
-
-  openPage({
-    title: "Used Car Dealership",
-    subtitle: `${dayText()} | ${moneyText()}`,
-    background: "menu",
-    help: "Daily rotating lot refreshes every in-game day. Discounts scale 40%-70% off new price.",
-    items,
-  });
-}
-
-function openUsedCarDetailPage(index: int): void {
-  if (index < 0 || index >= usedLotState.listings.length) {
-    return;
-  }
-  const item = usedLotState.listings[index];
-  const sp = carSpec(item.carId);
-  if (!sp.ok) {
-    return;
-  }
-  const s = sp.value;
-  const pp = computeStockPP(s);
-  let pageId: string = "";
-
-  const doBuy = (): void => {
-    ask({
-      title: s.name,
-      text: `Purchase ${s.name} (${item.mileageKm} km) for ${formatCredits(item.price)}?`,
-      buttons: [text("yes"), text("no")],
-      onAnswer: (a: AnswerEvent): void => {
-        if (a.button == 0) {
-          const msg = buyUsedListing(index);
-          ask({ title: "Used Car Dealership", text: msg });
-          if (pageId != "") {
-            closePage(pageId);
-          }
-          closePage();
-          openUsedCarsPage();
-        }
-      },
-    });
-  };
-
-  const opened = openPage({
-    title: s.name,
-    subtitle: `${moneyText()}`,
-    background: "menu",
-    help: "Inspect vehicle specs before purchasing.",
-    items: [
-      { kind: "cars", id: "car_img", cars: [item.carId], onPress: doBuy },
-      {
-        kind: "button",
-        id: "buy_btn",
-        text: item.sold ? "Sold Out Today" : `Buy Used (${item.discountPct}% Off Retail)`,
-        value: formatCredits(item.price),
-        disabled: item.sold,
-        onPress: doBuy,
-      },
-      {
-        kind: "table",
-        id: "specs",
-        rows: [
-          ["Stock PP", `${pp} PP`],
-          ["Power / Mass", `${s.powerPs > 0 ? s.powerPs + " PS" : "Race Spec"} / ${s.massKg > 0 ? s.massKg + " kg" : "-"}`],
-          ["Drivetrain / Year", `${s.drivetrain || "?"} | ${s.year > 0 ? s.year : "-"} | ${s.countryCode || "?"}`],
-          ["Odometer", `${item.mileageKm} km`],
-          ["New Dealer Price", formatCredits(item.retailPrice)],
-          ["Used Lot Price", formatCredits(item.price)],
-        ],
-      },
-    ],
-  });
-  if (opened.ok) {
-    pageId = opened.value;
-  }
-}
-
-function openWantedRequestPage(): void {
-  const hasVoucher: boolean = careerState.vouchersWanted > 0;
-  const items: PageItem[] = [
-    {
-      kind: "label",
-      text: hasVoucher
-        ? `You have ${careerState.vouchersWanted} Free Wanted Voucher(s)! Select a car class for tomorrow's delivery.`
-        : `Finder's fee: ${formatCredits(WANTED_FINDER_FEE)}. Your dealer will locate a discounted match ready on the next game day.`,
-    },
-  ];
-  for (const preset of WANTED_PRESETS) {
-    items.push({
-      kind: "button",
-      id: `wp_${preset.id}`,
-      text: preset.label,
-      value: hasVoucher ? "FREE" : formatCredits(WANTED_FINDER_FEE),
-      onPress: (): void => {
-        const msg = placeWantedRequest(preset, hasVoucher);
-        ask({ title: "Wanted Car Request", text: msg });
-        closePage();
-        closePage();
-        openUsedCarsPage();
-      },
-    });
-  }
-  openPage({
-    title: "Wanted / Request Slot",
-    subtitle: moneyText(),
-    background: "menu",
-    help: "Pick the car class you need for an upcoming Career cup.",
-    items,
-  });
-}
-
-// =========================================================================
-// TILE 3: GT AUTO & TUNING SHOP
-// =========================================================================
-function openTuningShopPage(): void {
-  const cur = drivenCar();
-  if (!cur.ok || cur.value.carId == "") {
-    ask({ title: "GT Auto & Tuning Shop", text: "Select a car in Single Player / Garage first before visiting the Tuning Shop." });
-    return;
-  }
-  const carId = cur.value.carId;
-  const perf = evaluateCarPerf(carId);
-  const tune = getCarTune(carId);
-  if (perf == null) {
-    return;
-  }
-
-  const items: PageItem[] = [
-    { kind: "heading", text: `${perf.name} (${perf.pp} PP)` },
-  ];
-  const paints = ownedColours(carId);
-  if (paints.length > 1) {
-    items.push({
-      kind: "choice",
-      id: "which",
-      text: text("whichCar"),
-      help: text("whichCarHelp"),
-      options: paints.map((colour: int): string => colourName(carId, colour)),
-      index: paints.indexOf(drivenColour(carId)),
-      onChange: (ev): void => {
-        chooseColour(carId, paints[ev.index]);
-        closePage();
-        openTuningShopPage();
-      },
-    });
-  }
-  const rest: PageItem[] = [
-    {
-      kind: "table",
-      id: "perf_tbl",
-      rows: [
-        ["Effective Power", `${perf.effectivePs} PS (Stock ${perf.basePs} PS)`],
-        ["Effective Mass", `${perf.effectiveKg} kg (Stock ${perf.baseKg} kg)`],
-        ["Equipped Tires", TIRE_LABELS[perf.tire] ?? perf.tire],
-        ["Oil Condition", perf.oilStatus],
-        ["Chassis Rigidity", perf.chassisStatus],
-        ["Nitrous (NOS)", tune.nos ? "EQUIPPED (Hold NOS key in-race)" : "Not Installed"],
-      ],
-    },
-    { kind: "heading", text: "GT Auto Maintenance" },
-    {
-      kind: "button",
-      id: "oil_change",
-      text: "Oil Change (+5% Power for 300 km)",
-      value: formatCredits(OIL_CHANGE_COST),
-      picture: "icon_oil",
-      onPress: (): void => {
-        const msg = performOilChange(carId);
-        ask({ title: "GT Auto", text: msg });
-        closePage();
-        openTuningShopPage();
-      },
-    },
-    {
-      kind: "button",
-      id: "chassis_refresh",
-      text: "Restore Chassis Rigidity (100% Grip)",
-      value: formatCredits(CHASSIS_REFRESH_COST),
-      picture: "tile_tuning",
-      onPress: (): void => {
-        const msg = performChassisRefresh(carId);
-        ask({ title: "GT Auto", text: msg });
-        closePage();
-        openTuningShopPage();
-      },
-    },
-    { kind: "heading", text: `Performance Parts${careerState.vouchersTuning > 0 ? ` (${careerState.vouchersTuning} Free Voucher!)` : ""}` },
-    { kind: "button", id: "cat_engine", text: "Engine, ECU, Intake & Exhaust", value: "9 Parts", picture: "tile_tuning", onPress: (): void => openTuningCategoryPage(carId, "engine", "Engine & Exhaust") },
-    { kind: "button", id: "cat_forced", text: "Turbo Kits & Supercharger", value: "4 Parts", picture: "tile_tuning", onPress: (): void => openTuningCategoryPage(carId, "forced", "Forced Induction") },
-    { kind: "button", id: "cat_chassis", text: "Weight Reduction & Rear Wing Aero", value: "4 Parts", picture: "tile_tuning", onPress: (): void => openTuningCategoryPage(carId, "chassis", "Weight & Aero") },
-    { kind: "button", id: "cat_handling", text: "Brakes & Racing Suspension", value: "4 Parts", picture: "tile_tuning", onPress: (): void => openTuningCategoryPage(carId, "handling", "Brakes & Suspension") },
-    { kind: "button", id: "cat_tires", text: "Tires (Comfort / Sports / Racing)", value: TIRE_SHORT[perf.tire] ?? perf.tire, picture: "tile_tuning", onPress: (): void => openTuningCategoryPage(carId, "tires", "Tire Shop") },
-    { kind: "button", id: "cat_nos", text: "Nitrous Oxide (NOS) System", value: tune.nos ? "Installed" : "5,000 Cr", picture: "icon_nos", onPress: (): void => openTuningCategoryPage(carId, "nitrous", "Nitrous System") },
-    { kind: "heading", text: "Fine Setup & Stock Restore" },
-    {
-      kind: "slider",
-      id: "tcs_slider",
-      text: "Traction Control (TCS)",
-      min: 0.0,
-      max: 10.0,
-      step: 1.0,
-      value: tune.traction.toFloat(),
-      onChange: (ev): void => {
-        tune.traction = Math.round(ev.value);
-        saveTunes();
-        syncNativeGarageSetup(carId);
-      },
-    },
-    {
-      kind: "button",
-      id: "reset_stock",
-      text: "Revert to Stock Parts (Keep Owned Parts)",
-      value: "Stock",
-      help: "Unequips all performance upgrades (required for Polyphony Digital Cup).",
-      onPress: (): void => {
-        tune.ecu = false;
-        tune.exhaust = 0;
-        tune.intake = 0;
-        tune.engineStage = 0;
-        tune.forcedInd = 0;
-        tune.weightStage = 0;
-        tune.brakes = 0;
-        tune.aero = false;
-        tune.suspension = 0;
-        tune.nos = false;
-        saveTunes();
-        playSound("ok", 0.7);
-        closePage();
-        openTuningShopPage();
-      },
-    },
-  ];
-  for (const item of rest) {
-    items.push(item);
-  }
-
-  openPage({
-    title: "GT Auto & Tuning Shop",
-    subtitle: `${perf.pp} PP | ${moneyText()}`,
-    background: "menu",
-    help: "Upgrades apply real physics (power, weight, grip, brakes, downforce) and recalculate PP.",
-    items,
-  });
-}
-
-function openTuningCategoryPage(carId: string, category: string, title: string): void {
-  const tune = getCarTune(carId);
-  const perf = evaluateCarPerf(carId);
-  const parts: TuningPartDef[] = [];
-  for (const p of TUNING_PARTS) {
-    if (p.category == category) {
-      parts.push(p);
-    }
-  }
-  const hasVoucher: boolean = careerState.vouchersTuning > 0;
-  const items: PageItem[] = [
-    { kind: "label", text: `Active Car: ${perf != null ? `${perf.name} (${perf.pp} PP)` : carId}` },
-  ];
-
-  for (const part of parts) {
-    const owned = partOwned(tune, part.id);
-    const equipped = partEquipped(tune, part);
-    const tag = equipped ? "EQUIPPED" : owned ? "Owned (Install)" : hasVoucher ? "FREE (Voucher)" : formatCredits(part.cost);
-    items.push({
-      kind: "button",
-      id: `part_${part.id}`,
-      text: part.name,
-      value: tag,
-      help: part.desc,
-      onPress: (): void => {
-        const msg = buyOrTogglePart(carId, part, hasVoucher);
-        ask({ title: part.name, text: msg });
-        closePage();
-        closePage();
-        openTuningShopPage();
-      },
-    });
-  }
-
-  openPage({
-    title,
-    subtitle: moneyText(),
-    background: "menu",
-    help: "Buy once per car, then toggle install/remove anytime to match event PP caps.",
-    items,
-  });
-}
-
-// =========================================================================
-// TILE 4: CAREER PROFILE, OPTIONAL LICENCES & TROPHY ROOM
-// =========================================================================
-function openProfilePage(): void {
-  const newlyPaid = checkAndAwardLicenceBonuses();
-  const open = getAllStaticEvents().concat(getWeeklyBounties()).filter((ev: EventDef): boolean => hasCarFor(ev.rules));
-  const won: int = open.filter((ev: EventDef): boolean => eventPlace(ev) == 1).length;
-  const pct: float = (won.toFloat() * 100.0) / open.length.toFloat();
-  const licences = scanLicenceStatus();
-  const payoutBonus = getLicencePayoutBonusPct();
-
-  const licRows: string[][] = [];
-  for (const s of licences) {
-    const medalLabel = s.achieved == "none" ? "In Progress" : s.achieved.toUpperCase();
-    licRows.push([
-      s.def.name,
-      `${s.bronzeCount}/${s.total}B ${s.goldCount}G`,
-      medalLabel,
-      `+${s.def.payoutPct}% Cr`,
-    ]);
-  }
-
-  const items: PageItem[] = [
-    { kind: "heading", text: "GT Beyond Career Progress" },
-    { kind: "progress", id: "comp_bar", text: `Career Completion: ${won}/${open.length} (${pct.toFixed(1)}%)`, value: won.toFloat(), max: open.length.toFloat() },
-    {
-      kind: "table",
-      id: "stats_tbl",
-      rows: [
-        ["Career Races / Wins", `${careerState.totalCareerRaces} races / ${careerState.totalCareerWins} wins`],
-        ["Career Earnings", formatCredits(careerState.totalCareerEarned)],
-        ["Licence Payout Bonus", `+${payoutBonus}% on all Career payouts`],
-        ["Prize Cars Waiting for Room", `${careerState.owedCars.length}`],
-        ["Reward Vouchers", `${careerState.vouchersWanted} Wanted | ${careerState.vouchersTuning} Free Tuning`],
-      ],
-    },
-    { kind: "heading", text: "Optional Driving Challenge Licences (Blocks A-Q)" },
-    {
-      kind: "label",
-      text: "Licences are optional! Completing Driving Challenge blocks earns huge one-time credit bonuses (7.5k-400k Cr) plus permanent +5% to +25% career payouts.",
-    },
-    {
-      kind: "table",
-      id: "lic_tbl",
-      head: ["Licence Tier", "Progress", "Rank", "Bonus"],
-      rows: licRows,
-    },
-  ];
-
-  if (newlyPaid > 0) {
-    items.push({ kind: "label", text: `Just claimed ${formatCredits(newlyPaid)} in Licence Credit Bonuses!` });
-  }
-
-  items.push({ kind: "heading", text: `Prize Car Vault (${careerState.prizeVault.length} Won)` });
-  if (careerState.prizeVault.length > 0) {
-    items.push({ kind: "cars", id: "vault_cars", cars: careerState.prizeVault.slice(0, 20), onPress: (): void => {} });
-  } else {
-    items.push({ kind: "label", text: "Win Career Championships and Special Events to fill your Prize Car Vault!" });
-  }
-
-  openPage({
-    title: "Career Profile & Trophies",
-    subtitle: `${dayText()} | ${moneyText()}`,
-    background: "menu",
-    help: "Track career completion, optional Licence bonuses, and won Prize Cars.",
-    items,
-  });
-}
-
-// =========================================================================
 // MOD SETTINGS PAGE (settings_open)
 // =========================================================================
 function openSettingsPage(): void {
@@ -4636,6 +5330,9 @@ function openSettingsPage(): void {
 
 // === src/main.ts ===
 // Main entry point for GT Beyond Career.
+
+
+
 
 
 

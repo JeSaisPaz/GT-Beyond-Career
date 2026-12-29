@@ -624,7 +624,7 @@ const BOUNTY_TIMES_SEC: double[] = [
 export function currentBountyWeek(): int {
   const d = day();
   const today: int = d.ok ? d.value : 1;
-  return (today - 1) / 7 + 1;
+  return Math.floor((today - 1).toFloat() / 7.0) + 1;
 }
 
 export function getWeeklyBounties(): EventDef[] {

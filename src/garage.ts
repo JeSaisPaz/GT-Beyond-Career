@@ -1,10 +1,11 @@
 // The cars of the garage, one by one: the parts and the wear of each, how far it has gone, and the prize cars that are
 // still to come. The game counts a car by its model and its colour, so that is what a car is here too.
 import { statistics } from "gtts:career";
-import { carSpec, colours, giveCar, setup } from "gtts:cars";
+import { carSpec, colours, currentCar, giveCar, selectCar, setup } from "gtts:cars";
+import type { CarsResult, CarView } from "gtts:cars";
 import { car, race } from "gtts:gameplay";
 import { findEventById } from "./catalog";
-import { careerState, defaultTuneForCar, drivenCar, saveCareer, saveTunes, setTuneStore, tuneStore } from "./state";
+import { careerState, defaultTuneForCar, saveCareer, saveTunes, setTuneStore, tuneStore } from "./state";
 import type { CarTuneState } from "./types";
 
 // ---- which car
@@ -39,9 +40,37 @@ function tuneKey(carId: string, colour: int): string {
   return `${carId}:${colour}`;
 }
 
-// The game tells a mod the model the player drives, not its colour. Of several it is the one chosen in the Tuning Shop,
-// else the one that already has parts, else the first.
+// The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
+export function drivenCar(): CarsResult<CarView> {
+  const now = currentCar();
+  const last = careerState.lastCar;
+  if (last == "" || (now.ok && now.value.carId != "") || !selectCar(last, colourKept(last)).ok) {
+    return now;
+  }
+  return currentCar();
+}
+
+export function rememberCar(): void {
+  const now = currentCar();
+  if (!now.ok || now.value.carId == "") {
+    return;
+  }
+  const { carId, colour } = now.value;
+  if (carId != careerState.lastCar || careerState.colourDriven[carId] != colour) {
+    careerState.lastCar = carId;
+    careerState.colourDriven[carId] = colour;
+    saveCareer();
+  }
+}
+
+// Of a model owned in several colours, the one driven.
 export function drivenColour(carId: string): int {
+  const now = currentCar();
+  return now.ok && now.value.carId == carId ? now.value.colour : colourKept(carId);
+}
+
+// While he drives another car it is the colour driven last, else the one that already has parts, else the first.
+function colourKept(carId: string): int {
   const owned = ownedColours(carId);
   if (owned.length == 0) {
     return 0;
@@ -60,6 +89,7 @@ export function drivenColour(carId: string): int {
 
 export function chooseColour(carId: string, colour: int): void {
   careerState.colourDriven[carId] = colour;
+  selectCar(carId, colour);
   saveCareer();
 }
 
@@ -188,7 +218,7 @@ export function leaveTrack(): void {
 
 // ---- prize cars
 
-function carName(carId: string): string {
+export function carName(carId: string): string {
   const spec = carSpec(carId);
   return spec.ok ? spec.value.name : carId;
 }

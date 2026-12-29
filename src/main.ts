@@ -11,18 +11,13 @@ import {
   handleVanillaRaceNerf,
   modLaunchActive,
 } from "./runner";
-import { enterTrack, garageChanged, handOverOwedCars, leaveTrack, tickOdometer, upgradeSave } from "./garage";
-import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, rememberCar, setPendingTicker } from "./state";
+import { enterTrack, garageChanged, handOverOwedCars, leaveTrack, rememberCar, tickOdometer, upgradeSave } from "./garage";
+import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, setPendingTicker } from "./state";
 import { clearRaceTuning, prepareRaceTuning, tickNitrousFrame } from "./tuning";
-import {
-  openActiveChampPage,
-  openLastHall,
-  openMapPage,
-  openProfilePage,
-  openSettingsPage,
-  openTuningShopPage,
-  openUsedCarsPage,
-} from "./ui";
+import { openProfilePage } from "./profile_page";
+import { openTuningShopPage } from "./tuning_page";
+import { openActiveChampPage, openLastHall, openMapPage, openSettingsPage } from "./ui";
+import { openUsedCarsPage } from "./used_page";
 import { checkWantedArrivalNotice, refreshUsedLotIfNeeded } from "./used_cars";
 
 let raceLive: boolean = false;

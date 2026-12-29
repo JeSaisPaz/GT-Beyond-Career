@@ -17,7 +17,13 @@ const ORDER = [
   'src/tuning.ts',
   'src/used_cars.ts',
   'src/catalog.ts',
+  'src/draw.ts',
   'src/runner.ts',
+  'src/car_page.ts',
+  'src/event_page.ts',
+  'src/profile_page.ts',
+  'src/used_page.ts',
+  'src/tuning_page.ts',
   'src/ui.ts',
   'src/main.ts',
 ];

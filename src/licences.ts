@@ -9,6 +9,7 @@ import type { LicenceBlockDef, LicenceTier } from "./types";
 export interface LicenceTierStatus {
   readonly def: LicenceBlockDef;
   readonly total: int;
+  readonly blocksDone: int; // blocks with a medal in all their tests
   readonly bronzeCount: int;
   readonly silverCount: int;
   readonly goldCount: int;
@@ -35,7 +36,9 @@ export function scanLicenceStatus(): LicenceTierStatus[] {
     let bronze: int = 0;
     let silver: int = 0;
     let gold: int = 0;
+    let blocksDone: int = 0;
     for (const block of def.blocks) {
+      const before: int = bronze;
       for (let num = 1; num <= 6; num++) {
         total++;
         const rec = challenge(`${block}-${num}`);
@@ -52,6 +55,9 @@ export function scanLicenceStatus(): LicenceTierStatus[] {
           }
         }
       }
+      if (bronze - before == 6) {
+        blocksDone++;
+      }
     }
     let achieved: "none" | "bronze" | "silver" | "gold" = "none";
     if (gold >= total && total > 0) {
@@ -61,7 +67,7 @@ export function scanLicenceStatus(): LicenceTierStatus[] {
     } else if (bronze >= total && total > 0) {
       achieved = "bronze";
     }
-    out.push({ def, total, bronzeCount: bronze, silverCount: silver, goldCount: gold, achieved });
+    out.push({ def, total, blocksDone, bronzeCount: bronze, silverCount: silver, goldCount: gold, achieved });
   }
   return out;
 }

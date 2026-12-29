@@ -11,13 +11,12 @@ import { ask, closePage, notify, openPage, text, updatePage } from "gtts:ui";
 import type { PageFrame } from "gtts:ui";
 import { findEventById } from "./catalog";
 import { SCENE_MOODS, VANILLA_NERF_KEEP_PCT } from "./constants";
-import { awardCar } from "./garage";
+import { awardCar, drivenCar, drivenColour } from "./garage";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct } from "./licences";
 import { checkCarEligibility, computeStockPP, isMaker } from "./pp";
 import {
   activeChamp,
   careerState,
-  drivenCar,
   recordRoundFinish,
   recordSeriesFinish,
   saveActiveChamp,
@@ -30,14 +29,22 @@ import type { EntryRules, EventDef, RoundDef, SceneMood, WonRoulette } from "./t
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
 const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
 
-// Such as "High Speed Ring, 2 laps".
-export function roundText(round: RoundDef): string {
+export function courseName(round: RoundDef): string {
   if (courseNames[round.course] == null) {
     const all = courses();
     const course = all.ok ? all.value.find((each) => each.courseId == round.course) : null;
-    courseNames[round.course] = course == null ? round.course : course.reverse ? `${course.name} (reverse)` : course.name;
+    courseNames[round.course] = course == null ? round.course : course.reverse ? text("courseReverse", [course.name]) : course.name;
   }
-  return `${courseNames[round.course]}, ${round.laps} ${round.laps == 1 ? "lap" : "laps"}`;
+  return courseNames[round.course];
+}
+
+export function lapsText(round: RoundDef): string {
+  return round.laps == 1 ? text("lap") : text("laps", [`${round.laps}`]);
+}
+
+// Such as "High Speed Ring, 2 laps".
+export function roundText(round: RoundDef): string {
+  return `${courseName(round)}, ${lapsText(round)}`;
 }
 
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
@@ -259,7 +266,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
     playerCar = cur.value.carId;
     const check = checkCarEligibility(playerCar, ev.rules);
     if (!check.eligible) {
-      onError(check.reasons.join(" | "));
+      onError(check.reasons.join(". "));
       return;
     }
   }
@@ -384,7 +391,7 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
     playerCar = cur.value.carId;
     const check = checkCarEligibility(playerCar, ev.rules);
     if (!check.eligible) {
-      onError(check.reasons.join(" | "));
+      onError(check.reasons.join(". "));
       return;
     }
   }
@@ -398,6 +405,7 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
   activeChamp = {
     eventId: ev.id,
     carId: playerCar,
+    colour: ev.loanerCar != null && ev.loanerCar != "" ? 0 : drivenColour(playerCar),
     roundIndex: 0,
     playerPoints: 0,
     aiPoints: [0, 0, 0],
@@ -429,14 +437,14 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   if (!isLoaner) {
     // The series goes on in the car it was begun with, whatever the player has driven since.
-    const taken = selectCar(activeChamp.carId);
+    const taken = selectCar(activeChamp.carId, activeChamp.colour ?? drivenColour(activeChamp.carId));
     if (!taken.ok) {
       onError(taken.message);
       return;
     }
     const check = checkCarEligibility(activeChamp.carId, ev.rules);
     if (!check.eligible) {
-      onError(`Car ineligible: ${check.reasons.join(" | ")}`);
+      onError(check.reasons.join(". "));
       return;
     }
   }

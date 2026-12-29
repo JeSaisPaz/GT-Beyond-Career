@@ -1,7 +1,6 @@
 // Persistent gtts:save storage, fresh-start economy bootstrap, and per-car tune store.
 import { credits, day, setCredits, statistics } from "gtts:career";
-import { carSpec, currentCar, selectCar } from "gtts:cars";
-import type { CarsResult, CarView } from "gtts:cars";
+import { carSpec } from "gtts:cars";
 import { getObject, setObject } from "gtts:save";
 import { FRESH_START_CREDITS } from "./constants";
 import type {
@@ -102,23 +101,6 @@ export function defaultTuneForCar(carId: string): CarTuneState {
 
 export function setTuneStore(next: { [key: string]: CarTuneState }): void {
   tuneStore = next;
-}
-
-// The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
-export function drivenCar(): CarsResult<CarView> {
-  const now = currentCar();
-  if (careerState.lastCar == "" || (now.ok && now.value.carId != "") || !selectCar(careerState.lastCar).ok) {
-    return now;
-  }
-  return currentCar();
-}
-
-export function rememberCar(): void {
-  const now = currentCar();
-  if (now.ok && now.value.carId != "" && now.value.carId != careerState.lastCar) {
-    careerState.lastCar = now.value.carId;
-    saveCareer();
-  }
 }
 
 export function saveCareer(): void {

@@ -135,6 +135,7 @@ export interface WantedState {
 export interface ActiveChampState {
   eventId: string;
   carId: string;
+  colour?: int; // since 0.3.0
   roundIndex: int;
   playerPoints: int;
   aiPoints: int[];
