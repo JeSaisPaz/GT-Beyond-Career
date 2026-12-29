@@ -1,6 +1,6 @@
 # GT Beyond Career
 
-A new career for **[GT Beyond](https://github.com/JeSaisPaz/GT-PSP-Decomp)**, the PC version of Gran Turismo PSP (`UCES01245 v2.00`), with the events of GT3 to GT6. It needs a GT Beyond with GTTS 1.3 (0.4.0 or newer).
+A new career for **[GT Beyond](https://github.com/JeSaisPaz/GT-PSP-Decomp)**, the PC version of Gran Turismo PSP (`UCES01245 v2.00`), with the events of GT3 to GT6. It needs a GT Beyond with GTTS 1.4, which is newer than GT Beyond 0.4.0 ([pull request 7](https://github.com/JeSaisPaz/GT-PSP-Decomp/pull/7)). It is in the eight languages of the game; the event cards are in English.
 
 ## What is in it
 
@@ -13,7 +13,7 @@ The mod puts four tiles on the main menu.
   - Rally & Special Conditions (10), GT Beyond Spotlight (5), One-Make Cups (45), Special Events (10)
   - Weekly Bounties: a time attack and an underdog race, new every week of the game's calendar. The rewards are vouchers for a wanted car and a tuning part.
 - **Used Cars** has 28 cars that change every day, 40 to 70 % off, and takes orders for a kind of car.
-- **Tuning Shop** sells engine, turbo, weight, brake, suspension, wing and tyre parts, oil changes and nitrous. Every part changes how the car drives and its performance points (PP).
+- **Tuning Shop** shows your car in 3D and sells engine, turbo, weight, brake, suspension, wing and tyre parts, oil changes and nitrous. Every part changes how the car drives and its performance points (PP). Each car has its own parts and wear, also two of one model in different colours.
 - **Career Profile** shows how far you are, your prize cars and the optional licences, which pay a bonus.
 
 A cup can be driven as a whole championship for points or one round at a time. Some championships give one of four prize cars by roulette.
@@ -24,7 +24,7 @@ A card says what the event asks for and pays: the PP limit, the tyres, the circu
 
 The trophy on a card is your best result: gold for first, silver for second, bronze for third. In a cup it is the final place of the championship. If you drove all rounds one by one instead, the weakest of them counts.
 
-A career begun with version 0.1.0 goes on: all results stay.
+A career begun with an earlier version goes on: all results stay, and prize cars that 0.2.0 lost are handed over.
 
 ### A new career
 
@@ -49,7 +49,10 @@ The cards are pictures with the rules written on them. `tools/cards.json` holds 
 ```text
 src/catalog.ts    the 149 events
 src/constants.ts  halls and their places on the map, tuning parts, licences, light
-src/ui.ts         all pages
+src/ui.ts         the map, the halls, the championship page and the settings
+src/event_page.ts, profile_page.ts, used_page.ts, tuning_page.ts, car_page.ts   the other pages
+src/draw.ts       what those pages are drawn with
+src/garage.ts     the cars of the garage, one by one
 src/runner.ts     races, championships, prizes
 src/state.ts      what is saved
 src/pp.ts         performance points and who may enter
@@ -58,8 +61,8 @@ src/tuning.ts     tuning parts, wear and nitrous
 src/used_cars.ts  used cars and orders
 src/main.ts       tiles and events of the game
 pictures/         <event>.png the cards, map.png and hall_<hall>.png the map, tiles, icons, trophies
-texts/en.json     texts
-tools/            bundler and card check
+texts/            the texts in eight languages
+tools/            bundler, card check and tests (node tools/test_career.mjs)
 ```
 
 ## Licence

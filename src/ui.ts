@@ -238,7 +238,7 @@ export function openSettingsPage(): void {
   const s = careerState.settings;
   openPage({
     title: text("settingsTitle"),
-    subtitle: "GT Beyond Career v0.2.0",
+    subtitle: "GT Beyond Career v0.3.0",
     background: "menu",
     help: text("settingsHelp"),
     items: [
