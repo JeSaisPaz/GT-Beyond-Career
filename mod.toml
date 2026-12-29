@@ -1,17 +1,18 @@
 id = "gt-beyond-career"
 name = "GT Beyond Career"
-version = "0.1.0"
+version = "0.2.0"
 author = "JeSaisPaz"
 description = """
-Unified GT3-GT6 Career Overhaul for GT Beyond (Gran Turismo PSP PC Port).
+A new career with 149 events in the style of GT3 to GT6.
 
-- 149 unified GT3-GT6 events across Beginner, Amateur, Professional, Extreme, Endurance, Regional, Rally, GT Beyond Spotlight, Manufacturer One-Make, Special Events/Missions, and Weekly Calendar Bounties.
-- GT3-style Dual Entry (Single Race or Full Championship) with GT3 4-car Prize Roulette and fixed milestone prize cars.
-- Page 2 Used Car Dealership with a 28-car daily rotating discounted lot plus a Wanted/Request slot.
-- Full GT4/GT5 Tuning Shop with dynamic PP & tire caps, real physics upgrades, Oil Change & Chassis Rigidity wear, and working Nitrous (NOS) with a live HUD gauge.
-- Optional Driving Challenge Licences (Blocks A-Q) granting credit bonuses and permanent career payout multipliers.
-- Dynamic twilight/night/fog atmosphere on Endurance & Special Events, plus a toggleable vanilla Single Race payout rebalance.
+- GT Mode: a map of the world with 13 halls. Each hall shows its events as cards, with a gold, silver or bronze trophy for your best result.
+- Drive a cup as a whole championship or one round at a time. Win prize cars, some of them by roulette.
+- Used Cars: 28 cars that change every day, and orders for the kind of car you need.
+- Tuning Shop: parts that change how the car drives, performance points, oil changes and nitrous.
+- Optional licences that pay a bonus, two new bounties every week, and races at sunset, at night and in fog.
+
+A career begun with version 0.1.0 goes on.
 
 Licence: MITNC-1.0 (LICENSE.txt)"""
 game = "UCES01245@2.00"
-api = "^1.2"
+api = "^1.3"

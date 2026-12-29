@@ -1,6 +1,6 @@
 // GT4/GT5 Tuning Shop, GT Auto Oil/Rigidity Maintenance, Live Physics Sync, and Working Nitrous (NOS).
 import { addCredits, credits } from "gtts:career";
-import { currentCar, setSetup } from "gtts:cars";
+import { setSetup } from "gtts:cars";
 import { car } from "gtts:gameplay";
 import type { CarSetup } from "gtts:gameplay";
 import { hide, show } from "gtts:hud";
@@ -12,7 +12,7 @@ import type { PhysicsSpec } from "gtts:physics";
 import { playSound } from "gtts:sound";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
 import { currentOdometerKm, evaluateCarPerf } from "./pp";
-import { careerState, getCarTune, saveCareer, saveTunes } from "./state";
+import { careerState, drivenCar, getCarTune, saveCareer, saveTunes } from "./state";
 import type { CarTuneState, TuningPartDef } from "./types";
 
 const NOS_HUD_ID: string = "gtbc_nos";
@@ -234,7 +234,7 @@ function clampFloat(v: float, lo: float, hi: float): float {
 export function prepareRaceTuning(overrideCarId: string): void {
   let carId: string = overrideCarId;
   if (carId == "") {
-    const cur = currentCar();
+    const cur = drivenCar();
     if (cur.ok) {
       carId = cur.value.carId;
     }

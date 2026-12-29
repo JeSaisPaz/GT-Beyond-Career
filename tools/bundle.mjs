@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bundles modular TypeScript sources from src/*.ts into a single GTTS v1.2-compliant scripts/main.ts
+// Bundles modular TypeScript sources from src/*.ts into a single scripts/main.ts
 // and validates every courseId and explicit carId against GT PSP's verified SpecDB tables.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';

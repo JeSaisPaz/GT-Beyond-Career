@@ -1,12 +1,14 @@
 // Persistent gtts:save storage, fresh-start economy bootstrap, and per-car tune store.
 import { credits, day, setCredits, statistics } from "gtts:career";
-import { carSpec } from "gtts:cars";
+import { carSpec, currentCar, selectCar } from "gtts:cars";
+import type { CarsResult, CarView } from "gtts:cars";
 import { getObject, setObject } from "gtts:save";
 import { FRESH_START_CREDITS } from "./constants";
 import type {
   ActiveChampState,
   CarTuneState,
   CareerSave,
+  EventDef,
   TireGrade,
   UsedLotState,
   WantedState,
@@ -38,6 +40,8 @@ export function defaultCareerSave(): CareerSave {
     freshStartDay: 1,
     roundBest: {},
     eventWins: {},
+    eventBest: {},
+    lastCar: "",
     prizesClaimed: {},
     licenceClaimed: {},
     bountyClaimed: {},
@@ -104,6 +108,23 @@ export function getCarTune(carId: string): CarTuneState {
   return fresh;
 }
 
+// The car the player drives. The game knows it only inside Single Player; outside, it is the one he drove there last.
+export function drivenCar(): CarsResult<CarView> {
+  const now = currentCar();
+  if (careerState.lastCar == "" || (now.ok && now.value.carId != "") || !selectCar(careerState.lastCar).ok) {
+    return now;
+  }
+  return currentCar();
+}
+
+export function rememberCar(): void {
+  const now = currentCar();
+  if (now.ok && now.value.carId != "" && now.value.carId != careerState.lastCar) {
+    careerState.lastCar = now.value.carId;
+    saveCareer();
+  }
+}
+
 export function saveCareer(): void {
   setObject(KEY_CAREER, careerState);
 }
@@ -139,6 +160,12 @@ export function loadAllState(): void {
         enableAtmosphere: true,
         showNosHud: true,
       };
+    }
+    if (careerState.eventBest == null) {
+      careerState.eventBest = {}; // a save of 0.1.0
+    }
+    if (careerState.lastCar == null) {
+      careerState.lastCar = "";
     }
   } else {
     careerState = defaultCareerSave();
@@ -232,17 +259,29 @@ export function recordRoundFinish(eventId: string, roundId: string, position: in
   }
 }
 
-export function isEventGolded(eventId: string, roundIds: string[]): boolean {
-  if ((careerState.eventWins[eventId] ?? 0) > 0) {
-    return true;
+export function recordSeriesFinish(eventId: string, place: int): void {
+  const prev = careerState.eventBest[eventId] ?? 0;
+  if (prev == 0 || place < prev) {
+    careerState.eventBest[eventId] = place;
   }
-  if (roundIds.length == 0) {
-    return false;
+}
+
+// The player's best place in an event, 0 for none: in its championship, or in all its rounds driven one by one
+// (then the weakest of them counts).
+export function eventPlace(ev: EventDef): int {
+  if ((careerState.eventWins[ev.id] ?? 0) > 0) {
+    return 1;
   }
-  for (const rid of roundIds) {
-    if (bestPositionForRound(eventId, rid) != 1) {
-      return false;
+  const series: int = careerState.eventBest[ev.id] ?? 0;
+  let weakest: int = 0;
+  for (const rd of ev.rounds) {
+    const best = bestPositionForRound(ev.id, rd.id);
+    if (best == 0) {
+      return series;
+    }
+    if (best > weakest) {
+      weakest = best;
     }
   }
-  return true;
+  return series == 0 || weakest < series ? weakest : series;
 }

@@ -1,7 +1,8 @@
 // Career Race, Dual-Entry Championship, Driving Mission, Dynamic AI Grid, Scene Atmosphere, and GT3 Prize Roulette runner.
 import { addCredits } from "gtts:career";
-import { carSpec, cars, currentCar, giveCar } from "gtts:cars";
-import { launchChallenge, launchRace } from "gtts:gameplay";
+import { carSpec, cars, colours, giveCar } from "gtts:cars";
+import type { CarSpec } from "gtts:cars";
+import { courses, launchChallenge, launchRace } from "gtts:gameplay";
 import type { OpponentSpec, RaceResult } from "gtts:gameplay";
 import { resetScene, setScene } from "gtts:scene";
 import { playSound } from "gtts:sound";
@@ -11,23 +12,39 @@ import type { PageFrame } from "gtts:ui";
 import { findEventById } from "./catalog";
 import { SCENE_MOODS, VANILLA_NERF_KEEP_PCT } from "./constants";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct } from "./licences";
-import { checkCarEligibility, computeStockPP } from "./pp";
+import { checkCarEligibility, computeStockPP, isMaker } from "./pp";
 import {
   activeChamp,
   careerState,
+  drivenCar,
   recordRoundFinish,
+  recordSeriesFinish,
   saveActiveChamp,
   saveCareer,
   setPendingTicker,
 } from "./state";
 import { buildPlayerPhysicsForCar, buildPlayerSetupForCar, clearRaceTuning, prepareRaceTuning } from "./tuning";
-import type { EventDef, RoundDef, SceneMood } from "./types";
+import type { EntryRules, EventDef, RoundDef, SceneMood } from "./types";
+
+// courses() of GTTS 1.3.0 gives this one with a broken "ô".
+const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
+
+// Such as "High Speed Ring, 2 laps".
+export function roundText(round: RoundDef): string {
+  if (courseNames[round.course] == null) {
+    const all = courses();
+    const course = all.ok ? all.value.find((each) => each.courseId == round.course) : null;
+    courseNames[round.course] = course == null ? round.course : course.reverse ? `${course.name} (reverse)` : course.name;
+  }
+  return `${courseNames[round.course]}, ${round.laps} ${round.laps == 1 ? "lap" : "laps"}`;
+}
 
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
 
 export let activeLaunchMood: SceneMood = "day";
 export let activeLaunchCarId: string = "";
 export let modLaunchActive: boolean = false;
+let backFromRace: boolean = false; // the next visit to the main menu returns to the hall
 
 interface PendingRoulette {
   eventId: string;
@@ -53,7 +70,8 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
     }
   } else {
     const all = cars();
-    const pool: string[] = [];
+    let pool: string[] = [];
+    const sameModel: string[] = []; // of the pool, the cars a one-model or small-car event asks for
     const targetPP: int = ev.kind == "bounty" && ev.id.includes("bounty_ud") ? ev.rules.maxPP + 50 : ev.rules.maxPP;
     const minPP: int = targetPP - 65 > 220 ? targetPP - 65 : 220;
     const maxPP: int = targetPP + 15;
@@ -75,11 +93,9 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
           continue;
         }
         if (ev.rules.makers != null && ev.rules.makers.length > 0) {
-          const mk = sp.value.makerLabel.toLowerCase();
-          const tn = sp.value.tunerLabel.toLowerCase();
           let okMk = false;
           for (const w of ev.rules.makers) {
-            if (mk.includes(w) || tn.includes(w)) {
+            if (isMaker(sp.value.makerLabel, w) || isMaker(sp.value.tunerLabel, w)) {
               okMk = true;
             }
           }
@@ -100,11 +116,17 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
           continue;
         }
         pool.push(id);
+        if (fitsModelRules(ev.rules, id, sp.value)) {
+          sameModel.push(id);
+        }
+      }
+      if (sameModel.length > 0) {
+        pool = sameModel;
       }
     }
 
     // Fallback to relaxed PP pool if strict filter returned fewer than 3 cars
-    if (pool.length < 3 && all.ok) {
+    if (pool.length < 3 && sameModel.length == 0 && all.ok) {
       for (const id of all.value) {
         const sp = carSpec(id);
         if (!sp.ok) {
@@ -142,15 +164,28 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
       skill = 100;
     }
     const delaySec: int = i < delays.length ? delays[i] : 0;
+    const paints = colours(chosen[i]);
     out.push({
       carId: chosen[i],
       aiSkill: skill,
       startDelaySeconds: delaySec > 0 ? delaySec : undefined,
-      colour: i % 3,
+      colour: paints.ok && paints.value.length > 0 ? paints.value[i % paints.value.length].index : 0,
       setup: ev.rules.rallySurface == null ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
     });
   }
   return out;
+}
+
+function fitsModelRules(rules: EntryRules, carId: string, spec: CarSpec): boolean {
+  if (rules.maxLengthMm != null && spec.lengthMm > rules.maxLengthMm) {
+    return false;
+  }
+  const names = rules.nameContains;
+  if (names == null || names.length == 0) {
+    return true;
+  }
+  const label: string = `${spec.name} ${carId}`.toLowerCase();
+  return names.some((name: string): boolean => label.includes(name));
 }
 
 function defaultSkillForHall(hall: string): int {
@@ -222,7 +257,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
   if (ev.loanerCar != null && ev.loanerCar != "") {
     playerCar = ev.loanerCar;
   } else {
-    const cur = currentCar();
+    const cur = drivenCar();
     if (!cur.ok || cur.value.carId == "") {
       onError("Select a car in Single Player / Garage first!");
       return;
@@ -260,6 +295,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
       onError(res.message);
       return;
     }
+    backFromRace = true;
     closePage();
     return;
   }
@@ -284,6 +320,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
     onError(res.message);
     return;
   }
+  backFromRace = true;
   closePage();
 }
 
@@ -329,7 +366,7 @@ function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, man
     if (ev.rounds.length == 1) {
       awardEventCompletionPrize(ev);
     } else {
-      setPendingTicker(`Won ${ev.name} (${round.course})!`);
+      setPendingTicker(`Won ${ev.name} (${roundText(round)})!`);
     }
   }
 
@@ -345,7 +382,7 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
   if (ev.loanerCar != null && ev.loanerCar != "") {
     playerCar = ev.loanerCar;
   } else {
-    const cur = currentCar();
+    const cur = drivenCar();
     if (!cur.ok || cur.value.carId == "") {
       onError("Select an eligible car in your Garage first!");
       return;
@@ -374,7 +411,11 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
     finished: false,
   };
   saveActiveChamp();
-  launchNextChampionshipRound(onError);
+  launchNextChampionshipRound((msg: string): void => {
+    activeChamp = null; // it never began
+    saveActiveChamp();
+    onError(msg);
+  });
 }
 
 export function launchNextChampionshipRound(onError: (msg: string) => void): void {
@@ -426,6 +467,7 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
     onError(res.message);
     return;
   }
+  backFromRace = true;
   closePage();
 }
 
@@ -438,7 +480,7 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
     return;
   }
   if (!result.finished) {
-    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex + 1} retired. Resume anytime from Career Mode.`);
+    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex + 1} retired. Resume anytime from GT Mode.`);
     pendingOpenChampMenu = true;
     return;
   }
@@ -464,12 +506,17 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
   if (activeChamp.roundIndex >= ev.rounds.length) {
     // Championship complete! Check if player finished 1st overall
     let bestAi: int = 0;
+    let place: int = 1;
     for (const p of activeChamp.aiPoints) {
       if (p > bestAi) {
         bestAi = p;
       }
+      if (p > activeChamp.playerPoints) {
+        place++;
+      }
     }
-    const wonChamp: boolean = activeChamp.playerPoints >= bestAi;
+    recordSeriesFinish(ev.id, place);
+    const wonChamp: boolean = place == 1;
     activeChamp.finished = true;
     if (wonChamp) {
       if (ev.champBonus > 0) {
@@ -529,7 +576,11 @@ function awardEventCompletionPrize(ev: EventDef): void {
 // =========================================================================
 // GT3-STYLE 4-CAR PRIZE ROULETTE PAGE
 // =========================================================================
-export function checkAndOpenPendingPostRaceUi(openChampCallback: () => void): void {
+export function checkAndOpenPendingPostRaceUi(openHallCallback: () => void, openChampCallback: () => void): void {
+  if (backFromRace) {
+    backFromRace = false;
+    openHallCallback();
+  }
   if (pendingRoulette != null) {
     const r = pendingRoulette;
     pendingRoulette = null;

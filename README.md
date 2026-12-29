@@ -1,64 +1,69 @@
 # GT Beyond Career
 
-A unified **GT3–GT6 Career Overhaul** mod for **[GT Beyond](https://github.com/JeSaisPaz/GT-PSP-Decomp)** (Gran Turismo PSP `UCES01245 v2.00` native PC port), built natively on **GTTS v1.2** (`GT Beyond v0.3.0+`).
+A new career for **[GT Beyond](https://github.com/JeSaisPaz/GT-PSP-Decomp)**, the PC version of Gran Turismo PSP (`UCES01245 v2.00`), with the events of GT3 to GT6. It needs a GT Beyond with GTTS 1.3 (0.4.0 or newer).
 
-## Highlights
+## What is in it
 
-- **149 Unified GT3–GT6 Events** across 13 Halls, mapped cleanly to GT PSP's 45 verified circuits (79 layouts with reverse) and 837 verified SpecDB cars:
-  - **Core Leagues:** Beginner (12), Amateur (12), Professional (12), Extreme (11), Endurance Hall (12 scaled v1 classics)
-  - **Regional Halls:** Japanese (6), European (7), American (5)
-  - **Rally & Special Conditions (10)** & **GT Beyond Spotlight (5)**
-  - **Manufacturer / One-Make Directory (45):** Japan (18), Europe (20), USA (7)
-  - **Special Events & Missions (10):** GT4 Mission 34 One-Lap Magic (Nürburgring), Sarthe Prototypes One-Lap Magic, Slipstream Battle, AMG Driving Academy, Bugatti Veyron 400 km/h Trial, Senna Monaco Tribute, and more
-  - **Dynamic Weekly Calendar Bounties (2):** Rotating Time Attack & Underdog (`-50 PP`) bounties awarding Free Wanted Car & Tuning Part Vouchers
-- **4 Dedicated Main Menu Tiles** with a unified retraced GT-Beyond SVG icon suite (`pictures/*.svg`):
-  1. **Career Mode** — Leagues, Halls, Dual Entry (Single Race or Full Championship), and **GT3-Style 4-Car Prize Roulette**
-  2. **Used Car Dealership** — 28-car daily rotating discounted lot (40%–70% off retail) + **Wanted / Request Slot** (no RNG soft-locks) + Trade-In resale
-  3. **GT Auto & Tuning Shop** — ECU, Intake, Exhaust, Engine Stages 1–3, Turbo 1–3, Supercharger, Weight Reduction 1–3, Brakes, Suspension, Rear Wing Aero, Tires (`N1`–`R3`), **Oil Change (+5% HP)** & **Chassis Rigidity** wear tracked by km, dynamic **PP Calculator**, and **working Nitrous (NOS)** with live HUD gauge
-  4. **Career Profile & Trophies** — Completion %, Prize Car Vault, and **Optional Driving Challenge Licences (Blocks A–Q)** granting one-time credit bonuses (7,500–400,000 Cr) + permanent **+5% to +25%** career payout bonuses
-- **Fresh-Start Economy & Atmosphere:**
-  - Starts new careers at **18,500 Cr** with a toggleable **-85% vanilla Single Race payout rebalance** (configurable under **Mods → Settings**)
-  - Dynamic **Sunset, Twilight, Night & Fog** lighting via `gtts:scene` on Endurance & Special Events
+The mod puts four tiles on the main menu.
 
-## Building & Installing
+- **GT Mode** opens a map of the world with 13 halls. Choose a hall and its events stand side by side as cards; press the middle card to see the event and start it.
+  You drive the car you last sat in under Single Player; some missions lend you one.
+  - Leagues: Beginner (12 events), Amateur (12), Professional (12), Extreme (11), Endurance (12)
+  - Regions: Japan (6), Europe (7), America (5)
+  - Rally & Special Conditions (10), GT Beyond Spotlight (5), One-Make Cups (45), Special Events (10)
+  - Weekly Bounties: a time attack and an underdog race, new every week of the game's calendar. The rewards are vouchers for a wanted car and a tuning part.
+- **Used Cars** has 28 cars that change every day, 40 to 70 % off, and takes orders for a kind of car.
+- **Tuning Shop** sells engine, turbo, weight, brake, suspension, wing and tyre parts, oil changes and nitrous. Every part changes how the car drives and its performance points (PP).
+- **Career Profile** shows how far you are, your prize cars and the optional licences, which pay a bonus.
 
-Requires **GT Beyond v0.3.0+** (`gtmod` + Node 22):
+A cup can be driven as a whole championship for points or one round at a time. Some championships give one of four prize cars by roulette.
+
+### Cards and trophies
+
+A card says what the event asks for and pays: the PP limit, the tyres, the circuits, the laps and the prizes. The line at the bottom says whether your car can enter.
+
+The trophy on a card is your best result: gold for first, silver for second, bronze for third. In a cup it is the final place of the championship. If you drove all rounds one by one instead, the weakest of them counts.
+
+The Aston Martin Carnival is locked: the game has no Aston Martin. The cup opens when another mod adds one. Until then it does not count towards 100 %.
+
+A career begun with version 0.1.0 goes on: all results stay.
+
+### A new career
+
+A new career starts with 18,500 Cr, and the game's own single races pay 85 % less. That can be switched off under **Mods → Settings**.
+
+## Building
+
+You need GT Beyond's `gtmod` and Node 22.6 or newer.
 
 ```sh
-# 1. Bundle modular src/*.ts -> scripts/main.ts and verify all course/car IDs
-node tools/bundle.mjs
-
-# 2. (Optional) Regenerate the 20 retraced SVG icons in pictures/
-node tools/generate_svgs.mjs
-
-# 3. Compile scripts/main.ts, rasterize SVGs -> HD PNGs, and verify with gtmod
+node tools/bundle.mjs                                      # src/*.ts into scripts/main.ts
+node --experimental-strip-types tools/check_cards.mjs      # do the cards still say what the events are?
 gtmod build .
 gtmod check .
-
-# 4. Pack a shareable .gtmod archive (install via GT Beyond Workshop)
-gtmod pack .
+gtmod pack .                                               # makes the .gtmod file; remove it before the next check
 ```
 
-## Project Layout
+The cards are pictures with the rules written on them. `tools/cards.json` holds what they say. After a change in `src/catalog.ts` the check names every card that has to be drawn again.
+
+## Files
 
 ```text
-src/
-  types.ts        Shared career, tuning, dealership, and event interfaces
-  constants.ts    Halls, optional licence tiers, scene moods, and GT4/GT5 parts catalog
-  state.ts        Persistent gtts:save storage and 18,500 Cr fresh-start bootstrap
-  pp.ts           Calibrated GT5/GT6 PP calculator and event eligibility validator
-  licences.ts     Driving Challenge (A-1..Q-6) scanner and credit/payout bonuses
-  tuning.ts       Tuning Shop, Oil/Rigidity maintenance, physics sync, and Nitrous runtime
-  used_cars.ts    28-car daily rotating Used Car Dealership and Wanted/Request slot
-  catalog.ts      Complete 149-event Unified GT3-GT6 Master Catalog
-  runner.ts       Dual-entry race/championship runner, missions, atmosphere, and Prize Roulette
-  ui.ts           Native GT Beyond v0.3.0 pages for all 4 tiles and Mod Settings
-  main.ts         Mod entry point and event lifecycle wiring
-pictures/         20 unified retraced GT-Beyond SVG icons
-texts/en.json     Localized UI strings (ready for additional languages)
-tools/            Zero-dependency modular bundler + SpecDB validator and SVG generator
+src/catalog.ts    the 149 events
+src/constants.ts  halls and their places on the map, tuning parts, licences, light
+src/ui.ts         all pages
+src/runner.ts     races, championships, prizes
+src/state.ts      what is saved
+src/pp.ts         performance points and who may enter
+src/licences.ts   licences and their bonuses
+src/tuning.ts     tuning parts, wear and nitrous
+src/used_cars.ts  used cars and orders
+src/main.ts       tiles and events of the game
+pictures/         <event>.png the cards, map.png and hall_<hall>.png the map, tiles, icons, trophies
+texts/en.json     texts
+tools/            bundler and card check
 ```
 
 ## Licence
 
-MITNC-1.0 — see [LICENSE.txt](LICENSE.txt).
+MITNC-1.0, see [LICENSE.txt](LICENSE.txt).

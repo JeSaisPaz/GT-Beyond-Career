@@ -35,19 +35,19 @@ export const TIRE_SHORT: { [key: string]: string } = {
 };
 
 export const HALLS: HallMeta[] = [
-  { id: "beginner", name: "Beginner League", subtitle: "12 Events - Street & Compact", picture: "hall_beginner" },
-  { id: "amateur", name: "Amateur League", subtitle: "12 Events - Sports, Muscle & Tuners", picture: "hall_amateur" },
-  { id: "pro", name: "Professional League", subtitle: "12 Events - Supercars, JGTC & DTM", picture: "hall_pro" },
-  { id: "extreme", name: "Extreme League", subtitle: "11 Events - LMP, Group C & Formula", picture: "hall_extreme" },
-  { id: "endurance", name: "Endurance Hall", subtitle: "12 Events - Scaled Classics & 24h", picture: "hall_endurance" },
-  { id: "japan", name: "Japanese Hall", subtitle: "6 Events - JDM Heritage & Touge", picture: "hall_japan" },
-  { id: "europe", name: "European Hall", subtitle: "7 Events - Euro Classics & GT", picture: "hall_europe" },
-  { id: "america", name: "American Hall", subtitle: "5 Events - Muscle & V8 Thunder", picture: "hall_america" },
-  { id: "rally", name: "Rally & Special Conditions", subtitle: "10 Events - Dirt, Snow & Tarmac", picture: "hall_rally" },
-  { id: "beyond", name: "GT Beyond Spotlight", subtitle: "5 Events - Valencia & PSP Icons", picture: "hall_beyond" },
-  { id: "onemake", name: "Manufacturer / One-Make", subtitle: "45 Events - Brand Directory", picture: "hall_onemake" },
-  { id: "special", name: "Special Events & Missions", subtitle: "10 Events - One-Lap Magic & Trials", picture: "hall_special" },
-  { id: "bounty", name: "Weekly Calendar Bounties", subtitle: "Rotating Time Attack & Underdog", picture: "hall_bounty" },
+  { id: "beginner", name: "Beginner League", about: "small road cars, short races", label: "Beginner", x: 0, y: 124, width: 69, height: 71 },
+  { id: "amateur", name: "Amateur League", about: "sports cars, muscle and tuners", label: "Amateur", x: 59, y: 141, width: 71, height: 72 },
+  { id: "pro", name: "Professional League", about: "supercars, JGTC and DTM", label: "Professional", x: 178, y: 130, width: 67, height: 78 },
+  { id: "extreme", name: "Extreme League", about: "prototypes and Formula", label: "Extreme", x: 254, y: 145, width: 67, height: 60 },
+  { id: "endurance", name: "Endurance Hall", about: "the long races", label: "Endurance", x: 322, y: 134, width: 69, height: 64 },
+  { id: "japan", name: "Japanese Hall", about: "from the 70s to touge", label: "Japan", x: 405, y: 69, width: 50, height: 65 },
+  { id: "europe", name: "European Hall", about: "classics, hatches and GT", label: "Europe", x: 229, y: 51, width: 48, height: 64 },
+  { id: "america", name: "American Hall", about: "muscle and V8s", label: "America", x: 75, y: 55, width: 67, height: 73 },
+  { id: "rally", name: "Rally & Special Conditions", about: "dirt, snow and tarmac", label: "Rally", x: 124, y: 123, width: 67, height: 60 },
+  { id: "beyond", name: "GT Beyond Spotlight", about: "Valencia and PSP icons", label: "GT Beyond", x: 3, y: 79, width: 68, height: 46 },
+  { id: "onemake", name: "One-Make Cups", about: "one brand on the grid", label: "One-Make", x: 312, y: 72, width: 64, height: 43 },
+  { id: "special", name: "Special Events", about: "missions and trials", label: "Special", x: 153, y: 54, width: 64, height: 73 },
+  { id: "bounty", name: "Weekly Bounties", about: "two new events every week", label: "Bounty", x: 397, y: 150, width: 72, height: 54 },
 ];
 
 export const LICENCE_BLOCKS: LicenceBlockDef[] = [

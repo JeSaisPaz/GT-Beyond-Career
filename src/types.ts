@@ -153,6 +153,8 @@ export interface CareerSave {
   freshStartDay: int;
   roundBest: { [key: string]: int };      // "eventId:roundId" -> best position (1..4)
   eventWins: { [key: string]: int };      // eventId -> championship/event win count
+  eventBest: { [key: string]: int };      // eventId -> best final place in its championship (since 0.2.0)
+  lastCar: string;                        // the car last driven in Single Player (since 0.2.0)
   prizesClaimed: { [key: string]: boolean };
   licenceClaimed: { [key: string]: boolean }; // "nat_b:bronze", etc.
   bountyClaimed: { [key: string]: boolean };  // "week:kind" -> true
@@ -195,8 +197,12 @@ export interface LicenceBlockDef {
 export interface HallMeta {
   readonly id: HallId;
   readonly name: string;
-  readonly subtitle: string;
-  readonly picture: string;
+  readonly about: string;
+  readonly label: string; // under its place on the map
+  readonly x: int; // where pictures/hall_<id>.png lies on pictures/map.png, in dots of the 480x272 screen
+  readonly y: int;
+  readonly width: int;
+  readonly height: int;
 }
 
 export interface ScenePresetMap {

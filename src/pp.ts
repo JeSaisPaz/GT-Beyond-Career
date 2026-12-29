@@ -1,6 +1,6 @@
 // Deterministic GT5/GT6-style Performance Points (PP) calculator and event eligibility validator.
 import { statistics } from "gtts:career";
-import { carSpec } from "gtts:cars";
+import { carSpec, makers } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
 import { TIRE_LABELS, TIRE_SHORT, TUNING_PARTS, tireRank } from "./constants";
 import { getCarTune } from "./state";
@@ -311,9 +311,38 @@ export function evaluateCarPerf(carId: string): CarPerfSummary | nil {
   };
 }
 
-export function checkCarEligibility(carId: string, rules: EntryRules): EligibilityResult {
+let brands: string[] = [];
+
+// Whether a brand of the game is the one a rule asks for: "alfa" is alfaromeo too, but the short "ac" only ac, not acura.
+export function isMaker(label: string, want: string): boolean {
+  const brand = label.toLowerCase();
+  return brand == want || (want.length > 2 && brand.includes(want));
+}
+
+// Whether the game (with its mods) has a car of a brand the event asks for.
+export function hasCarFor(rules: EntryRules): boolean {
+  if (rules.makers == null || rules.makers.length == 0) {
+    return true;
+  }
+  if (brands.length == 0) {
+    const all = makers();
+    if (!all.ok) {
+      return true;
+    }
+    brands = all.value.map((maker): string => maker.makerId);
+  }
+  for (const want of rules.makers) {
+    if (brands.some((brand: string): boolean => isMaker(brand, want))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// known: what evaluateCarPerf(carId) gave, for a check against many events.
+export function checkCarEligibility(carId: string, rules: EntryRules, known?: CarPerfSummary): EligibilityResult {
   const res = carSpec(carId);
-  const perf = evaluateCarPerf(carId);
+  const perf = known ?? evaluateCarPerf(carId);
   if (!res.ok || perf == null) {
     return { eligible: false, reasons: ["No car selected in your garage."], perf: null };
   }
@@ -339,12 +368,9 @@ export function checkCarEligibility(carId: string, rules: EntryRules): Eligibili
     }
   }
   if (rules.makers != null && rules.makers.length > 0) {
-    const mk = spec.makerLabel.toLowerCase();
-    const tn = spec.tunerLabel.toLowerCase();
     let matched: boolean = false;
     for (const want of rules.makers) {
-      const w = want.toLowerCase();
-      if (mk == w || tn == w || mk.includes(w) || tn.includes(w)) {
+      if (isMaker(spec.makerLabel, want) || isMaker(spec.tunerLabel, want)) {
         matched = true;
       }
     }

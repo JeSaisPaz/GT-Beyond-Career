@@ -1,4 +1,4 @@
-// Main entry point for GT Beyond Career (Unified GT3-GT6 Career Overhaul for GT Beyond v0.3.0).
+// Main entry point for GT Beyond Career.
 import { on } from "gtts:events";
 import type { FramePayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
 import { notify, registerMenuTile, text } from "gtts:ui";
@@ -11,11 +11,12 @@ import {
   handleVanillaRaceNerf,
   modLaunchActive,
 } from "./runner";
-import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, setPendingTicker } from "./state";
+import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, rememberCar, setPendingTicker } from "./state";
 import { clearRaceTuning, prepareRaceTuning, tickNitrousFrame } from "./tuning";
 import {
   openActiveChampPage,
-  openCareerHubPage,
+  openLastHall,
+  openMapPage,
   openProfilePage,
   openSettingsPage,
   openTuningShopPage,
@@ -27,7 +28,7 @@ let raceLive: boolean = false;
 
 export function main(): void {
   // Register our 4 dedicated Main Menu Tiles
-  registerMenuTile({ id: "career", title: text("tileCareer"), subtitle: text("tileCareerSub"), picture: "tile_career" });
+  registerMenuTile({ id: "career", title: text("tileCareer"), picture: "tile_career" });
   registerMenuTile({ id: "used_cars", title: text("tileUsed"), subtitle: text("tileUsedSub"), picture: "tile_used" });
   registerMenuTile({ id: "tuning_shop", title: text("tileTuning"), subtitle: text("tileTuningSub"), picture: "tile_tuning" });
   registerMenuTile({ id: "profile", title: text("tileProfile"), subtitle: text("tileProfileSub"), picture: "tile_profile" });
@@ -48,19 +49,22 @@ export function main(): void {
     checkWantedArrivalNotice();
   });
 
+  on("car_change", (): void => rememberCar());
+
   on("menu_open", (ev: MenuOpenPayload): void => {
+    rememberCar();
     if (ev.menuId == "GTTopRoot") {
       const msg = consumePendingTicker();
       if (msg != "") {
         notify(msg);
       }
-      checkAndOpenPendingPostRaceUi((): void => openActiveChampPage());
+      checkAndOpenPendingPostRaceUi((): void => openLastHall(), (): void => openActiveChampPage());
     }
   });
 
   on("tile_press", (press: TilePressPayload): void => {
     if (press.tileId == "career") {
-      openCareerHubPage();
+      openMapPage();
     } else if (press.tileId == "used_cars") {
       openUsedCarsPage();
     } else if (press.tileId == "tuning_shop") {

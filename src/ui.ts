@@ -1,10 +1,10 @@
-// Native GT Beyond v0.3.0 UI pages for all 4 Main Menu Tiles and Mod Settings.
+// The pages of the 4 main menu tiles and the mod's settings.
 import { credits, day } from "gtts:career";
-import { carSpec, currentCar } from "gtts:cars";
+import { carSpec } from "gtts:cars";
 import { playSound } from "gtts:sound";
 import { formatCredits } from "gtts:time";
 import { ask, closePage, openPage, text, updatePage } from "gtts:ui";
-import type { AnswerEvent, CarEvent, PageItem, RowEvent } from "gtts:ui";
+import type { AnswerEvent, CarEvent, MapEvent, MapPlace, PageItem, PageSpec, RowCard, RowCardEvent, RowEvent } from "gtts:ui";
 import { findEventById, getAllStaticEvents, getEventsForHall, getWeeklyBounties } from "./catalog";
 import {
   CHASSIS_REFRESH_COST,
@@ -16,11 +16,13 @@ import {
   WANTED_FINDER_FEE,
 } from "./constants";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct, licenceDisplayName, scanLicenceStatus } from "./licences";
-import { checkCarEligibility, computeStockPP, evaluateCarPerf } from "./pp";
+import { checkCarEligibility, computeStockPP, evaluateCarPerf, hasCarFor } from "./pp";
+import type { CarPerfSummary } from "./pp";
 import {
   abandonActiveChampionship,
   launchNextChampionshipRound,
   launchSingleRound,
+  roundText,
   scaledPrizes,
   startChampionshipSeries,
 } from "./runner";
@@ -28,8 +30,9 @@ import {
   activeChamp,
   bestPositionForRound,
   careerState,
+  drivenCar,
+  eventPlace,
   getCarTune,
-  isEventGolded,
   saveCareer,
   saveTunes,
   usedLotState,
@@ -51,7 +54,7 @@ import {
   refreshUsedLotIfNeeded,
   sellCurrentCarWithValue,
 } from "./used_cars";
-import type { EventDef, HallId, HallMeta, TuningPartDef } from "./types";
+import type { EventDef, HallMeta, TuningPartDef } from "./types";
 
 function moneyText(): string {
   const c = credits();
@@ -64,7 +67,7 @@ function dayText(): string {
 }
 
 function currentCarBanner(): string {
-  const cur = currentCar();
+  const cur = drivenCar();
   if (!cur.ok || cur.value.carId == "") {
     return "No car selected (choose one in Single Player / Garage)";
   }
@@ -76,179 +79,146 @@ function currentCarBanner(): string {
   return `${perf.name} | ${perf.pp} PP | ${perf.effectivePs} PS | ${tShort}`;
 }
 
-function countGoldInHall(hall: HallId): int {
-  const list = getEventsForHall(hall);
-  let gold: int = 0;
-  for (const ev of list) {
-    const rids: string[] = [];
-    for (const rd of ev.rounds) {
-      rids.push(rd.id);
-    }
-    if (isEventGolded(ev.id, rids)) {
-      gold++;
-    }
+// =========================================================================
+// TILE 1: GT MODE, THE WORLD MAP AND THE HALLS
+// =========================================================================
+const TROPHIES: string[] = ["trophy_gold", "trophy_silver", "trophy_bronze"];
+
+// Where the player was last, for coming back from a race or the main menu.
+let lastHall: string = "";
+const lastCards: { [hall: string]: string } = {};
+let openPages: string[] = []; // the map, the hall and the event over each other
+
+function openGtPage(page: PageSpec): string {
+  const opened = openPage(page);
+  if (!opened.ok) {
+    return "";
   }
-  return gold;
+  openPages.push(opened.value);
+  return opened.value;
 }
 
-// =========================================================================
-// TILE 1: CAREER MODE HUB & EVENT BROWSER
-// =========================================================================
-export function openCareerHubPage(): void {
-  const bonusPct: int = getLicencePayoutBonusPct();
-  const items: PageItem[] = [];
-
-  if (activeChamp != null) {
-    const ev = findEventById(activeChamp.eventId);
-    const title = ev != null ? ev.name : activeChamp.eventId;
-    const total = ev != null ? ev.rounds.length : 1;
-    items.push({ kind: "heading", text: "Active Championship Series" });
-    items.push({
-      kind: "button",
-      id: "resume_champ",
-      text: `Resume: ${title}`,
-      value: `Rd ${activeChamp.roundIndex + 1}/${total} (${activeChamp.playerPoints} pts)`,
-      picture: "trophy_gold",
-      help: "Continue your in-progress championship series.",
-      onPress: (): void => openActiveChampPage(),
-    });
-  }
-
-  items.push({ kind: "heading", text: `Current Car: ${currentCarBanner()}` });
-  if (bonusPct > 0) {
-    items.push({ kind: "label", text: `Licence Payout Bonus Active: +${bonusPct}% Cr on all career events!` });
-  }
-
-  items.push({ kind: "heading", text: "Main Progression Leagues & Halls" });
-  for (const hall of HALLS) {
-    const list = getEventsForHall(hall.id);
-    const gold = countGoldInHall(hall.id);
-    items.push({
-      kind: "button",
-      id: `hall_${hall.id}`,
-      text: hall.name,
-      value: `${gold}/${list.length} Gold`,
-      picture: hall.picture,
-      help: hall.subtitle,
-      onPress: (): void => {
-        if (hall.id == "onemake") {
-          openOneMakeRegionPage();
-        } else {
-          openHallEventsPage(hall);
-        }
-      },
-    });
-  }
-
-  openPage({
-    title: "GT Beyond Career Mode",
-    subtitle: `${dayText()} | ${moneyText()}`,
-    background: "menu",
-    help: "Choose a League, Regional Hall, One-Make Cup, Endurance, Special Event or Bounty.",
-    items,
-  });
-}
-
-function openOneMakeRegionPage(): void {
-  const all = getEventsForHall("onemake");
-  const countRegion = (prefix: string): string => {
-    let total: int = 0;
-    let gold: int = 0;
-    for (const ev of all) {
-      if (ev.subGroup != null && ev.subGroup.startsWith(prefix)) {
-        total++;
-        const rids: string[] = ev.rounds.map((rd) => rd.id);
-        if (isEventGolded(ev.id, rids)) {
-          gold++;
-        }
+export function openMapPage(): void {
+  const running = activeChamp != null ? findEventById(activeChamp.eventId) : null;
+  const won: { [hall: string]: int } = {};
+  const total: { [hall: string]: int } = {};
+  for (const ev of getAllStaticEvents().concat(getWeeklyBounties())) {
+    if (hasCarFor(ev.rules)) {
+      total[ev.hall] = (total[ev.hall] ?? 0) + 1;
+      if (eventPlace(ev) == 1) {
+        won[ev.hall] = (won[ev.hall] ?? 0) + 1;
       }
     }
-    return `${gold}/${total} Gold`;
-  };
-
-  openPage({
-    title: "Manufacturer / One-Make Hall",
-    subtitle: "45 Brand Cups",
-    background: "menu",
-    help: "Select a region to browse brand-specific One-Make championships.",
+  }
+  const places: MapPlace[] = [];
+  for (const hall of HALLS) {
+    places.push({
+      id: hall.id,
+      label: hall.label,
+      x: hall.x,
+      y: hall.y,
+      width: hall.width,
+      height: hall.height,
+      picture: `hall_${hall.id}`,
+      help: running != null && running.hall == hall.id
+        ? `Championship under way: ${running.name}`
+        : `${hall.name}: ${hall.about}. ${won[hall.id] ?? 0} of ${total[hall.id] ?? 0} won`,
+    });
+  }
+  let chosen: string = lastHall;
+  if (chosen == "") {
+    chosen = running != null ? running.hall : "beginner";
+  }
+  openPages = [];
+  openGtPage({
+    title: "GT MODE",
+    subtitle: `${dayText()} | ${moneyText()}`,
     items: [
-      { kind: "heading", text: "Country & Brand Directory" },
       {
-        kind: "button", id: "om_jp", text: "Japanese Manufacturers (18 Cups)", value: countRegion("Japan"),
-        picture: "hall_japan", help: "Daihatsu, Honda, Mazda, Mitsubishi, Nissan, Subaru, Suzuki, Toyota & Boutique.",
-        onPress: (): void => openFilteredOneMakePage("Japan", "Japanese One-Make Cups"),
-      },
-      {
-        kind: "button", id: "om_eu", text: "European Manufacturers (20 Cups)", value: countRegion("Europe"),
-        picture: "hall_europe", help: "Alfa, Alpine, Aston, Audi, BMW, Citroen, Ferrari, Lotus, Mercedes, MINI, Peugeot, Renault, Opel, VW, TVR & RUF.",
-        onPress: (): void => openFilteredOneMakePage("Europe", "European One-Make Cups"),
-      },
-      {
-        kind: "button", id: "om_us", text: "American Manufacturers (7 Cups)", value: countRegion("USA"),
-        picture: "hall_america", help: "Chevrolet, Dodge/Chrysler, Ford, Shelby, Saleen & Classic Underground.",
-        onPress: (): void => openFilteredOneMakePage("USA", "American One-Make Cups"),
+        kind: "map",
+        id: "world",
+        picture: "map",
+        places,
+        chosen,
+        onPress: (ev: MapEvent): void => openHallPage(ev.place),
       },
     ],
   });
 }
 
-function openFilteredOneMakePage(regionPrefix: string, title: string): void {
-  const all = getEventsForHall("onemake");
-  const filtered: EventDef[] = [];
-  for (const ev of all) {
-    if (ev.subGroup != null && ev.subGroup.startsWith(regionPrefix)) {
-      filtered.push(ev);
-    }
+// The map with the last hall over it, as before the race.
+export function openLastHall(): void {
+  openMapPage();
+  if (lastHall != "") {
+    openHallPage(lastHall);
   }
-  openEventListPage(title, `${filtered.length} Cups`, filtered);
 }
 
-function openHallEventsPage(hall: HallMeta): void {
+function openHallPage(hallId: string): void {
+  const hall = HALLS.find((h: HallMeta): boolean => h.id == hallId);
+  if (hall == null) {
+    return;
+  }
+  lastHall = hallId;
   const events = getEventsForHall(hall.id);
-  openEventListPage(hall.name, hall.subtitle, events);
+  const cur = drivenCar();
+  const car = cur.ok && cur.value.carId != "" ? evaluateCarPerf(cur.value.carId) : null;
+  const cards: RowCard[] = [];
+  for (const ev of events) {
+    const place = eventPlace(ev);
+    cards.push({
+      id: ev.id,
+      picture: ev.hall == "bounty" ? ev.id.split("_w")[0] : ev.id,
+      title: ev.name,
+      help: cardHelp(ev, car),
+      badge: place >= 1 && place <= 3 ? TROPHIES[place - 1] : undefined,
+      disabled: !hasCarFor(ev.rules),
+    });
+  }
+  const last = lastCards[hallId];
+  openGtPage({
+    title: hall.name.toUpperCase(),
+    subtitle: `${dayText()} | ${moneyText()}`,
+    background: "menu",
+    items: [
+      {
+        kind: "cards",
+        id: "events",
+        cards,
+        chosen: last != null && events.some((ev: EventDef): boolean => ev.id == last) ? last : events[0].id,
+        onPress: (press: RowCardEvent): void => {
+          const ev = findEventById(press.card);
+          if (ev != null) {
+            lastCards[hallId] = ev.id;
+            openEventDetailPage(ev);
+          }
+        },
+      },
+    ],
+  });
 }
 
-function openEventListPage(title: string, subtitle: string, events: EventDef[]): void {
-  const items: PageItem[] = [
-    { kind: "label", text: `Current Car: ${currentCarBanner()}` },
-  ];
-
-  const rows: string[][] = [];
-  for (const ev of events) {
-    const rids = ev.rounds.map((rd) => rd.id);
-    const gold: boolean = isEventGolded(ev.id, rids);
-    const tShort = TIRE_SHORT[ev.rules.maxTire] ?? ev.rules.maxTire;
-    const cap = ev.loanerCar != null ? "Loaner" : `${ev.rules.maxPP}PP/${tShort}`;
-    const status = gold ? "GOLD" : `${ev.rounds.length}R`;
-    rows.push([`#${ev.num}`, ev.name, cap, ev.origin, status]);
+function cardHelp(ev: EventDef, car: CarPerfSummary | nil): string {
+  if (!hasCarFor(ev.rules)) {
+    return "Locked: the game has no car of this brand. A mod can add one.";
   }
-
-  items.push({
-    kind: "table",
-    id: "events_tbl",
-    head: ["#", "Event", "Cap", "Era", "Status"],
-    rows,
-    help: "Press an event to view rules, prize cars, and Dual Entry launch options.",
-    onPress: (evRow: RowEvent): void => {
-      if (evRow.row >= 0 && evRow.row < events.length) {
-        openEventDetailPage(events[evRow.row]);
-      }
-    },
-  });
-
-  openPage({
-    title,
-    subtitle,
-    background: "menu",
-    help: "Select any event to inspect entry rules and launch.",
-    items,
-  });
+  if (activeChamp != null && activeChamp.eventId == ev.id) {
+    return `Championship under way: round ${activeChamp.roundIndex + 1} of ${ev.rounds.length} is next`;
+  }
+  if (ev.loanerCar != null && ev.loanerCar != "") {
+    return "You drive a loan car.";
+  }
+  if (car == null) {
+    return "Choose a car in Single Player first.";
+  }
+  const check = checkCarEligibility(car.carId, ev.rules, car);
+  return check.eligible ? `You can enter with your ${car.name}` : `Your car cannot enter: ${check.reasons[0]}`;
 }
 
 function openEventDetailPage(ev: EventDef): void {
   const prizes = scaledPrizes(ev.basePrize);
   const champBonus = ev.champBonus > 0 ? scaledPrizes(ev.champBonus)[0] : 0;
-  const cur = currentCar();
+  const cur = drivenCar();
   const curId: string = cur.ok ? cur.value.carId : "";
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   const check = isLoaner ? null : checkCarEligibility(curId, ev.rules);
@@ -294,7 +264,17 @@ function openEventDetailPage(ev: EventDef): void {
     ask({ title: "Cannot Enter Event", text: msg });
   };
 
-  if (ev.rounds.length > 1 && ev.kind == "cup") {
+  if (activeChamp != null && activeChamp.eventId == ev.id) {
+    items.push({
+      kind: "button",
+      id: "resume_champ",
+      text: "Continue the Championship",
+      value: `Rd ${activeChamp.roundIndex + 1}/${ev.rounds.length} (${activeChamp.playerPoints} pts)`,
+      picture: "trophy_gold",
+      help: "Standings, the next round, or give up the series.",
+      onPress: (): void => openActiveChampPage(),
+    });
+  } else if (ev.rounds.length > 1 && ev.kind == "cup") {
     items.push({ kind: "heading", text: "Dual Entry: Full Championship Series" });
     items.push({
       kind: "button",
@@ -316,7 +296,7 @@ function openEventDetailPage(ev: EventDef): void {
     items.push({
       kind: "button",
       id: `rd_${i}`,
-      text: `R${i + 1}: ${rd.course} (${rd.laps}L)${moodTag}`,
+      text: `R${i + 1}: ${roundText(rd)}${moodTag}`,
       value: medal,
       help: `Launch Round ${i + 1} standalone.`,
       onPress: (): void => launchSingleRound(ev, i, showErr),
@@ -331,21 +311,17 @@ function openEventDetailPage(ev: EventDef): void {
     items.push({ kind: "cars", id: "prize_preview", cars: [ev.prizeCar], onPress: (): void => {} });
   }
 
-  const opened = openPage({
+  detailPageId = openGtPage({
     title: ev.name,
     subtitle: `${ev.rounds.length} Round(s) | ${moneyText()}`,
     background: "menu",
     help: "Launch a single round or the full championship series.",
     items,
   });
-  if (opened.ok) {
-    detailPageId = opened.value;
-  }
 }
 
 export function openActiveChampPage(): void {
   if (activeChamp == null) {
-    openCareerHubPage();
     return;
   }
   const ev = findEventById(activeChamp.eventId);
@@ -374,7 +350,7 @@ export function openActiveChampPage(): void {
       {
         kind: "button",
         id: "next_round",
-        text: `Start Round ${activeChamp.roundIndex + 1}: ${nextRd.course} (${nextRd.laps}L)`,
+        text: `Start Round ${activeChamp.roundIndex + 1}: ${roundText(nextRd)}`,
         value: "Race!",
         picture: "trophy_gold",
         onPress: (): void =>
@@ -399,6 +375,10 @@ export function openActiveChampPage(): void {
               if (a.button == 0) {
                 abandonActiveChampionship();
                 closePage(pageId);
+                for (const page of openPages) {
+                  closePage(page); // they still show the series
+                }
+                openLastHall();
               }
             },
           });
@@ -513,7 +493,7 @@ export function openUsedCarsPage(): void {
   });
 
   // Sell Current Car shortcut
-  const cur = currentCar();
+  const cur = drivenCar();
   if (cur.ok && cur.value.carId != "") {
     const curSpec = carSpec(cur.value.carId);
     const val: int = curSpec.ok && curSpec.value.sellPrice > 0 ? curSpec.value.sellPrice : 2500;
@@ -654,7 +634,7 @@ function openWantedRequestPage(): void {
 // TILE 3: GT AUTO & TUNING SHOP
 // =========================================================================
 export function openTuningShopPage(): void {
-  const cur = currentCar();
+  const cur = drivenCar();
   if (!cur.ok || cur.value.carId == "") {
     ask({ title: "GT Auto & Tuning Shop", text: "Select a car in Single Player / Garage first before visiting the Tuning Shop." });
     return;
@@ -811,22 +791,9 @@ function openTuningCategoryPage(carId: string, category: string, title: string):
 // =========================================================================
 export function openProfilePage(): void {
   const newlyPaid = checkAndAwardLicenceBonuses();
-  const staticEvents = getAllStaticEvents();
-  const bounties = getWeeklyBounties();
-  const totalEvents: int = staticEvents.length + bounties.length;
-  let goldEvents: int = 0;
-  for (const ev of staticEvents) {
-    if (isEventGolded(ev.id, ev.rounds.map((rd) => rd.id))) {
-      goldEvents++;
-    }
-  }
-  for (const ev of bounties) {
-    if (isEventGolded(ev.id, ev.rounds.map((rd) => rd.id))) {
-      goldEvents++;
-    }
-  }
-
-  const pct: float = totalEvents > 0 ? (goldEvents.toFloat() * 100.0) / totalEvents.toFloat() : 0.0;
+  const open = getAllStaticEvents().concat(getWeeklyBounties()).filter((ev: EventDef): boolean => hasCarFor(ev.rules));
+  const won: int = open.filter((ev: EventDef): boolean => eventPlace(ev) == 1).length;
+  const pct: float = (won.toFloat() * 100.0) / open.length.toFloat();
   const licences = scanLicenceStatus();
   const payoutBonus = getLicencePayoutBonusPct();
 
@@ -843,7 +810,7 @@ export function openProfilePage(): void {
 
   const items: PageItem[] = [
     { kind: "heading", text: "GT Beyond Career Progress" },
-    { kind: "progress", id: "comp_bar", text: `Career Completion: ${goldEvents}/${totalEvents} (${pct.toFixed(1)}%)`, value: goldEvents.toFloat(), max: totalEvents.toFloat() },
+    { kind: "progress", id: "comp_bar", text: `Career Completion: ${won}/${open.length} (${pct.toFixed(1)}%)`, value: won.toFloat(), max: open.length.toFloat() },
     {
       kind: "table",
       id: "stats_tbl",
@@ -894,7 +861,7 @@ export function openSettingsPage(): void {
   const s = careerState.settings;
   openPage({
     title: text("settingsTitle"),
-    subtitle: "GT Beyond Career v0.1.0",
+    subtitle: "GT Beyond Career v0.2.0",
     background: "menu",
     help: text("settingsHelp"),
     items: [
