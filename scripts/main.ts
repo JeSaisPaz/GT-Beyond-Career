@@ -2835,9 +2835,9 @@ function getAllStaticEvents(): EventDef[] {
   e.push(makeEvent(112, "om_alpine", "Alpine Cup", "GT4", "onemake", "nat_b",
     { maxPP: 430, maxTire: "S1", makers: ["alpine"] }, 4200, 15000, "fixed",
     [r("paris_tarmac_ps2", 3), r("montecarlo_ps2", 3), r("capri_ps2", 3)], "a310_1600ve_73", undefined, "Europe - Alpine"));
-  e.push(makeEvent(113, "om_aston", "Aston Martin Carnival", "GT4", "onemake", "int_b",
-    { maxPP: 560, maxTire: "S3", makers: ["aston"] }, 10000, 36000, "fixed",
-    [r("sarthe_ps2", 2), r("montecarlo_ps2", 4), r("grandvalley_ps2", 4)], "xj220_gt_road_92", undefined, "Europe - Aston Martin"));
+  e.push(makeEvent(113, "om_aston", "British Marques Cup", "GT4", "onemake", "int_b",
+    { maxPP: 560, maxTire: "S3", makers: ["jaguar", "lotus", "tvr"] }, 10000, 36000, "fixed",
+    [r("sarthe_ps2", 2), r("montecarlo_ps2", 4), r("grandvalley_ps2", 4)], "xj220_gt_road_92", undefined, "Europe - British Marques"));
   e.push(makeEvent(114, "om_audi_tt", "Audi Tourist Trophy (TT Cup)", "GT3-4", "onemake", "nat_a",
     { maxPP: 480, maxTire: "S2", makers: ["audi"], nameContains: ["tt"] }, 5500, 20000, "fixed",
     [r("deepforest_ps2", 4), r("infineon_ps2", 4), r("valencia_ps2", 4)], "r8_lms_09", undefined, "Europe - Audi"));

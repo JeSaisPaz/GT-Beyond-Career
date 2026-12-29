@@ -24,8 +24,6 @@ A card says what the event asks for and pays: the PP limit, the tyres, the circu
 
 The trophy on a card is your best result: gold for first, silver for second, bronze for third. In a cup it is the final place of the championship. If you drove all rounds one by one instead, the weakest of them counts.
 
-The Aston Martin Carnival is locked: the game has no Aston Martin. The cup opens when another mod adds one. Until then it does not count towards 100 %.
-
 A career begun with version 0.1.0 goes on: all results stay.
 
 ### A new career
