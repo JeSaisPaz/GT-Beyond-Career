@@ -3,6 +3,7 @@ import { carSpec } from "gtts:cars";
 import { formatCredits } from "gtts:time";
 import { closePage, openPage, text } from "gtts:ui";
 import type { MapEvent, MapPlace } from "gtts:ui";
+import { plainCredits } from "./draw";
 import { carName, colourName } from "./garage";
 import { computeStockPP, inferBaseMass, inferBasePower } from "./pp";
 
@@ -16,10 +17,6 @@ export interface CarPage {
   readonly backHelp: string;
 }
 
-export function thousands(n: int): string {
-  return n < 1000 ? `${n}` : `${Math.floor(n.toFloat() / 1000.0)},${`${n % 1000}`.padStart(3, "0")}`;
-}
-
 // Such as "200 PS   FF   1,080 kg".
 export function carFigures(carId: string): string {
   const spec = carSpec(carId);
@@ -27,7 +24,7 @@ export function carFigures(carId: string): string {
     return "";
   }
   const drive: string = spec.value.drivetrain == "" ? "" : `   ${spec.value.drivetrain}`; // a few concept cars have none listed
-  return `${thousands(inferBasePower(spec.value))} PS${drive}   ${thousands(inferBaseMass(spec.value))} kg`;
+  return `${plainCredits(inferBasePower(spec.value))} PS${drive}   ${plainCredits(inferBaseMass(spec.value))} kg`;
 }
 
 export function openCarPage(car: CarPage): string {
@@ -74,8 +71,8 @@ function openFigures(car: CarPage): void {
   const s = spec.value;
   const rows: string[][] = [
     [text("figPoints"), `${computeStockPP(s)} PP`],
-    [text("figPower"), `${thousands(inferBasePower(s))} PS`],
-    [text("figWeight"), `${thousands(inferBaseMass(s))} kg`],
+    [text("figPower"), `${plainCredits(inferBasePower(s))} PS`],
+    [text("figWeight"), `${plainCredits(inferBaseMass(s))} kg`],
     [text("figDrive"), s.drivetrain == "" ? "-" : s.drivetrain],
     [text("figYear"), s.year > 0 ? `${s.year}` : "-"],
     [text("figColour"), colourName(car.carId, car.colour)],

@@ -10,6 +10,8 @@ import type { Button } from "gtts:input";
 import { push, resetPhysics, setPhysics } from "gtts:physics";
 import type { PhysicsSpec } from "gtts:physics";
 import { playSound } from "gtts:sound";
+import { formatCredits } from "gtts:time";
+import { text } from "gtts:ui";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
 import { drivenCar, drivenColour, drivesOnTrack, getCarTune } from "./garage";
 import { evaluateCarPerf } from "./pp";
@@ -94,6 +96,30 @@ export function setPartEquipped(tune: CarTuneState, part: TuningPartDef, equip: 
   }
 }
 
+// Such as "Exhaust, Sports".
+export function partName(part: TuningPartDef): string {
+  return `${text(`field_${part.field}`)}, ${text(`part_${part.id}`)}`;
+}
+
+// What a part does, such as "+8% power, -2% weight".
+export function partGains(part: TuningPartDef): string {
+  if (part.field == "tire" || part.field == "nos") {
+    return text(part.field == "tire" ? "tyreHelp" : "nosHelp");
+  }
+  const gains: string[] = [];
+  const add = (key: string, pct: int): void => {
+    if (pct != 0) {
+      gains.push(text(key, [pct > 0 ? `+${pct}` : `${pct}`]));
+    }
+  };
+  add("gainPower", part.powerBonusPct);
+  add("gainWeight", part.weightDeltaPct);
+  add("gainGrip", part.gripBonusPct);
+  add("gainBrakes", part.brakeBonusPct);
+  add("gainAero", part.aeroBonusPct);
+  return gains.join(", ");
+}
+
 export function buyOrTogglePart(carId: string, part: TuningPartDef, useVoucher: boolean): string {
   const tune = getCarTune(carId);
   if (partOwned(tune, part.id)) {
@@ -102,14 +128,14 @@ export function buyOrTogglePart(carId: string, part: TuningPartDef, useVoucher: 
       saveTunes();
       syncNativeGarageSetup(carId);
       playSound("ok", 0.7);
-      return `Equipped ${part.name}.`;
+      return text("partOn", [partName(part)]);
     }
     const nowOn: boolean = !partEquipped(tune, part);
     setPartEquipped(tune, part, nowOn);
     saveTunes();
     syncNativeGarageSetup(carId);
     playSound("ok", 0.7);
-    return nowOn ? `Installed ${part.name}.` : `Removed ${part.name} (kept in parts box).`;
+    return text(nowOn ? "partOn" : "partOff", [partName(part)]);
   }
 
   let finalCost: int = part.cost;
@@ -119,7 +145,7 @@ export function buyOrTogglePart(carId: string, part: TuningPartDef, useVoucher: 
   const bal = credits();
   if (!bal.ok || bal.value < finalCost) {
     playSound("cancel", 0.7);
-    return `Not enough credits (need ${finalCost} Cr).`;
+    return text("notEnough", [formatCredits(finalCost)]);
   }
   if (finalCost > 0) {
     const paid = addCredits(-finalCost);
@@ -135,14 +161,14 @@ export function buyOrTogglePart(carId: string, part: TuningPartDef, useVoucher: 
   saveTunes();
   syncNativeGarageSetup(carId);
   playSound("coin", 0.8);
-  return `Purchased & installed ${part.name}!`;
+  return text("partOn", [partName(part)]);
 }
 
 export function performOilChange(carId: string): string {
   const bal = credits();
   if (!bal.ok || bal.value < OIL_CHANGE_COST) {
     playSound("cancel", 0.7);
-    return `Need ${OIL_CHANGE_COST} Cr for an Oil Change.`;
+    return text("notEnough", [formatCredits(OIL_CHANGE_COST)]);
   }
   const paid = addCredits(-OIL_CHANGE_COST);
   if (!paid.ok) {
@@ -152,14 +178,14 @@ export function performOilChange(carId: string): string {
   tune.oilFreshKm = tune.km;
   saveTunes();
   playSound("coin", 0.8);
-  return "Oil changed! Engine power boosted +5% for the next 300 km.";
+  return text("oilDone");
 }
 
 export function performChassisRefresh(carId: string): string {
   const bal = credits();
   if (!bal.ok || bal.value < CHASSIS_REFRESH_COST) {
     playSound("cancel", 0.7);
-    return `Need ${CHASSIS_REFRESH_COST} Cr to restore Chassis Rigidity.`;
+    return text("notEnough", [formatCredits(CHASSIS_REFRESH_COST)]);
   }
   const paid = addCredits(-CHASSIS_REFRESH_COST);
   if (!paid.ok) {
@@ -169,7 +195,7 @@ export function performChassisRefresh(carId: string): string {
   tune.chassisKm = tune.km;
   saveTunes();
   playSound("coin", 0.8);
-  return "Chassis rigidity restored to 100% factory stiffness!";
+  return text("bodyDone");
 }
 
 export function buildPlayerSetupForCar(carId: string): CarSetup {

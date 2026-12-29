@@ -2,7 +2,7 @@
 import { carSpec, makers } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
 import { text } from "gtts:ui";
-import { TIRE_LABELS, TUNING_PARTS, tireRank } from "./constants";
+import { TUNING_PARTS, tireRank } from "./constants";
 import { getCarTune } from "./garage";
 import type { CarTuneState, EntryRules, TireGrade } from "./types";
 
@@ -18,9 +18,7 @@ export interface CarPerfSummary {
   readonly gripMult: float;
   readonly brakeMult: float;
   readonly downforceMult: float;
-  readonly oilStatus: string;
   readonly oilFactor: float;
-  readonly chassisStatus: string;
   readonly chassisFactor: float;
   readonly tire: TireGrade;
   readonly pp: int;
@@ -89,19 +87,6 @@ export function oilFactorFor(tune: CarTuneState): float {
   return 0.94;
 }
 
-export function oilStatusText(factor: float): string {
-  if (factor > 1.02) {
-    return "Fresh (+5% HP)";
-  }
-  if (factor >= 0.99) {
-    return "Clean (Normal)";
-  }
-  if (factor >= 0.96) {
-    return "Aging (-3% HP)";
-  }
-  return "Worn (-6% HP)";
-}
-
 export function chassisFactorFor(tune: CarTuneState): float {
   const since: float = tune.km - tune.chassisKm;
   if (since <= 1200.0) {
@@ -111,16 +96,6 @@ export function chassisFactorFor(tune: CarTuneState): float {
     return 0.97;
   }
   return 0.94;
-}
-
-export function chassisStatusText(factor: float): string {
-  if (factor >= 0.99) {
-    return "Rigid (100%)";
-  }
-  if (factor >= 0.96) {
-    return "Flexing (-3% Grip)";
-  }
-  return "Fatigued (-6% Grip)";
 }
 
 export function isTuneStock(tune: CarTuneState): boolean {
@@ -294,9 +269,7 @@ export function evaluateCarPerf(carId: string): CarPerfSummary | nil {
     gripMult,
     brakeMult,
     downforceMult,
-    oilStatus: oilStatusText(oilFactor),
     oilFactor,
-    chassisStatus: chassisStatusText(chassisFactor),
     chassisFactor,
     tire: tune.tire,
     pp: Math.round(pp),
@@ -371,7 +344,7 @@ export function checkCarEligibility(carId: string, rules: EntryRules, known?: Ca
     reasons.push(text("whyPoints", [`${perf.pp}`, `${rules.maxPP}`]));
   }
   if (rules.rallySurface == null && tireRank(perf.tire) > tireRank(rules.maxTire)) {
-    reasons.push(text("whyTyres", [TIRE_LABELS[rules.maxTire] ?? rules.maxTire]));
+    reasons.push(text("whyTyres", [text(`tyre_${rules.maxTire}`)]));
   }
   if (rules.drivetrain != null && rules.drivetrain.length > 0) {
     if (!rules.drivetrain.includes(spec.drivetrain)) {

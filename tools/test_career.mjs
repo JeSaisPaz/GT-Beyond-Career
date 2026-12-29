@@ -16,7 +16,10 @@ Object.defineProperties(Number.prototype, {
 const ok = (value = null) => ({ ok: true, value });
 const no = (code) => ({ ok: false, code, message: code });
 const copy = (value) => JSON.parse(JSON.stringify(value));
-const texts = JSON.parse(readFileSync(join(root, 'texts/en.json'), 'utf8'));
+const LANGUAGES = ['en', 'fr', 'es', 'de', 'it', 'nl', 'pt', 'ru'];
+const textsOf = (language) => JSON.parse(readFileSync(join(root, `texts/${language}.json`), 'utf8'));
+const texts = textsOf('en');
+const bytes = (value, most, where) => assert.ok(value === undefined || value === null || Buffer.byteLength(value) <= most, `${where}: ${Buffer.byteLength(value ?? '')} bytes, at most ${most}: ${value}`);
 
 // What GT Beyond would refuse of a page (runtime/mod/page_model.cpp).
 function checkPage(page) {
@@ -35,10 +38,17 @@ function checkPage(page) {
       }
     }
   };
-  if (page.title !== undefined) assert.ok(Buffer.byteLength(page.title) <= 64, page.title);
+  bytes(page.title, 64, 'title');
+  bytes(page.subtitle, 64, 'subtitle');
+  bytes(page.help, 256, 'help');
+  bytes(page.car?.text, 64, 'the text of the car');
   if (page.background && page.background !== 'dark') picture(page.background);
   if (page.car) assert.ok(page.car.carId && Number.isInteger(page.car.colour), JSON.stringify(page.car));
   for (const item of page.items ?? []) {
+    bytes(item.text, item.kind === 'label' ? 1000 : 256, item.id);
+    for (const words of [item.value, item.help, ...(item.options ?? []), ...(item.head ?? []), ...(item.rows ?? []).flat()]) if (typeof words === 'string') bytes(words, 256, item.id);
+    for (const card of item.cards ?? []) { bytes(card.title, 64, card.id); bytes(card.help, 256, card.id); }
+    for (const place of item.places ?? []) { bytes(place.label, 64, place.id); bytes(place.help, 256, place.id); }
     if (item.kind !== 'map') continue;
     picture(item.picture);
     shapes(item.draw ?? [], 64, page.title);
@@ -55,7 +65,7 @@ function checkPage(page) {
 }
 
 // A game with a garage of "model:colour" entries, at most `room` cars and two of a kind.
-function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100, current = '' } = {}) {
+function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100, current = '', language = '' } = {}) {
   const game = {
     garage: [...garage], save: copy(save), km, room, current, day: 5, money: 1e6, pages: [], notes: [], handlers: {}, race: null, track: null, setups: [], physics: null, paint: 0, random: (from) => from,
     has: (id, colour) => game.garage.includes(`${id}:${colour}`),
@@ -99,7 +109,7 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
     return ok();
   };
   let count = 0;
-  const spec = (carId) => ok({ carId, name: `Car ${carId}`, price: 20000, sellPrice: 5000, year: 1998, countryCode: game.country?.(carId) ?? 'JP', makerLabel: 'honda',
+  const spec = (carId) => ok({ carId, name: language ? "Mitsubishi LANCER EVOLUTION IX GSR Rally Raid Car '05" : `Car ${carId}`, price: 20000, sellPrice: 5000, year: 1998, countryCode: game.country?.(carId) ?? 'JP', makerLabel: 'honda',
     tunerLabel: 'honda', category: 0, powerPs: 200, massKg: 1080, lengthMm: 4380, drivetrain: 'FF' });
   game.gtts = {
     'gtts:career': { addCredits: (n) => { game.money += n; return ok(); }, credits: () => ok(game.money), day: () => ok(game.day), setCredits: (n) => { game.money = n; return ok(); },
@@ -133,7 +143,11 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
         checkPage(page);
         return ok();
       },
-      ask: (question) => { game.question = question; return ok(); }, notify: (words) => { game.notes.push(words); return ok(); }, text: (key, values = []) => { assert.ok(texts[key] !== undefined, `no text ${key}`); return [key, ...values].join('|'); }, registerMenuTile: () => ok() },
+      ask: (question) => { bytes(question.title, 64, 'question'); bytes(question.text, 256, 'question'); game.question = question; return ok(); }, notify: (words) => { bytes(words, 256, 'note'); game.notes.push(words); return ok(); },
+      text: (key, values = []) => {
+        assert.ok(texts[key] !== undefined, `no text ${key}`);
+        return language ? textsOf(language)[key].replace(/\{(\d)\}/g, (all, n) => values[n - 1] ?? all) : [key, ...values].join('|');
+      }, registerMenuTile: () => ok() },
     'gtts:events': { on: (name, handler) => { game.handlers[name] = handler; } },
     'gtts:physics': { push: () => ok(), resetPhysics: () => ok(), setPhysics: (spec) => { game.physics = spec; return ok(); } },
     'gtts:time': { formatCredits: (n) => `${n} Cr`, random: (from, to) => game.random(from, to), randomSeed: () => {} },
@@ -146,7 +160,7 @@ async function start(game) {
   let source = readFileSync(join(root, 'scripts/main.ts'), 'utf8').replace(/^import type .*$/gm, '')
     .replace(/^import \{([^}]*)\} from "(gtts:\w+)";$/gm, (all, names, mod) => names.split(',').map((name) => name.trim())
       .map((name) => `const ${name} = globalThis.game.gtts["${mod}"]?.${name} ?? (() => ({ ok: true, value: null }));`).join(' '));
-  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, getWeeklyBounties, placeWantedRequest, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
+  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, openMapPage, openSettingsPage, openActiveChampPage, getWeeklyBounties, placeWantedRequest, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
   const folder = mkdtempSync(join(tmpdir(), 'career-'));
   globalThis.game = game;
   try {
@@ -239,7 +253,7 @@ test('a roulette is spun after the race, and gives one car', async () => {
   const mod = await start(game);
   const ev = easy(mod, rouletteEvent(mod));
   win(game, mod, ev);
-  assert.match(game.page().title, /Roulette/);
+  assert.match(game.page().title, /^rouletteTitle/);
   spin(game);
   assert.deepEqual(mod.state().prizeVault, [ev.roulette[0]]);
   assert.ok(game.has(ev.roulette[0], 0));
@@ -258,7 +272,7 @@ test('a roulette won before the game was left is spun after the next start, with
   const next = newGame({ save: game.save });
   const again = await start(next);
   next.menu();
-  assert.match(next.page().title, /Roulette/);
+  assert.match(next.page().title, /^rouletteTitle/);
   spin(next);
   assert.deepEqual(again.state().prizeVault, [ev.roulette.at(-1)]);
 });
@@ -510,3 +524,65 @@ test('the Tuning Shop: every field opens, a part is asked for before it is paid,
   game.page().onBack();
   assert.equal(game.pages.length, 0);
 });
+
+test('all eight languages have every text, with the same values in it', () => {
+  const values = (words) => (words.match(/\{\d\}/g) ?? []).sort().join();
+  for (const language of LANGUAGES) {
+    const own = textsOf(language);
+    assert.deepEqual(Object.keys(own), Object.keys(texts), language);
+    for (const [key, words] of Object.entries(own)) assert.equal(values(words), values(texts[key]), `${language}: ${key}`);
+  }
+});
+
+for (const language of LANGUAGES) {
+  test(`every page keeps to the limits of GT Beyond: ${language}`, async () => {
+    const game = newGame({ language, garage: ['integra_r_98:0', 'integra_r_98:2'], save: { career_v1: oldCareer({ vouchersWanted: 0 }) }, current: 'integra_r_98' });
+    const mod = await start(game);
+    const close = () => { while (game.pages.length > 0) game.gtts['gtts:ui'].closePage(); };
+    mod.openMapPage();
+    for (const place of game.map().places) { mod.openHallPage(place.id); game.gtts['gtts:ui'].closePage(); }
+    close();
+    for (const ev of mod.getAllStaticEvents().concat(mod.getWeeklyBounties())) {
+      mod.openEventPage(ev);
+      if (game.map().places.some((place) => place.id === 'start')) game.press('start'); else game.press('r0');
+      game.race = null;
+      close();
+      mod.openEventPage(ev);
+      if (game.map().places.some((place) => place.id === 'prize')) game.press('prize');
+      close();
+    }
+    mod.openProfilePage();
+    game.press('halls');
+    close();
+    mod.openSettingsPage();
+    close();
+    mod.openUsedCarsPage();
+    game.item('sell').onPress();
+    game.item('order').onPress();
+    for (const item of [...game.page().items]) assert.ok(item.text);
+    game.page().items[0].onPress();
+    game.page().items.find((item) => item.kind === 'cars').onPress({ carId: game.page().items.find((item) => item.kind === 'cars').cars[0] });
+    game.press('buy');
+    game.press('info');
+    close();
+    mod.openTuningShopPage();
+    for (let i = 0; i < 15; i++) {
+      game.choose(game.map().places.some((place) => place.id === `f${i}`) ? `f${i}` : game.map().places[0].id);
+      if (!game.map().places.some((place) => place.id === `f${i}`)) continue;
+      game.press(`f${i}`);
+      game.press('c' + (game.map().places.filter((place) => place.id.startsWith('c')).length - 1));
+      game.question?.onAnswer?.({ button: 0 });
+      game.question = null;
+      if (game.map().places.some((place) => place.id === 'c0')) game.page().onBack();
+    }
+    close();
+    const cup = easy(mod, prizeEvent(mod));
+    mod.startChampionshipSeries(cup, failed);
+    game.drive({ finished: true });
+    mod.openActiveChampPage();
+    game.item('abandon').onPress();
+    close();
+    win(game, mod, easy(mod, rouletteEvent(mod)));
+    spin(game);
+  });
+}

@@ -144,20 +144,20 @@ function makeUsedListing(carId: string): UsedCarListing | nil {
 
 export function buyUsedListing(index: int): string {
   if (index < 0 || index >= usedLotState.listings.length) {
-    return "Invalid listing.";
+    return text("soldAlready");
   }
   const item = usedLotState.listings[index];
   if (item.sold) {
-    return "This car has already been sold today.";
+    return text("soldAlready");
   }
   const res = buyCar(item.carId, item.colour, item.price);
   if (!res.ok) {
     playSound("cancel", 0.7);
     if (res.code == "not_enough_credits") {
-      return `Not enough credits (need ${formatCredits(item.price)}).`;
+      return text("notEnough", [formatCredits(item.price)]);
     }
     if (res.code == "garage_full") {
-      return "Your garage is full! Sell a car first.";
+      return text("garageFull");
     }
     return res.message;
   }
@@ -167,12 +167,11 @@ export function buyUsedListing(index: int): string {
   playSound("coin", 0.85);
   const sp = carSpec(item.carId);
   const label = sp.ok ? sp.value.name : item.carId;
-  return `Bought ${label} for ${formatCredits(item.price)}!`;
+  return text("bought", [label, formatCredits(item.price)]);
 }
 
 export interface WantedPreset {
   readonly id: string;
-  readonly label: string;
   readonly drivetrain?: string;
   readonly countries?: string[];
   readonly maxPP: int;
@@ -182,27 +181,33 @@ export interface WantedPreset {
 }
 
 export const WANTED_PRESETS: WantedPreset[] = [
-  { id: "kei", label: "Kei Car (<= 3400mm / <= 340 PP)", maxPP: 340, minPP: 220, maxLengthMm: 3400 },
-  { id: "ff_starter", label: "FF Compact / Hot Hatch (<= 410 PP)", drivetrain: "FF", maxPP: 410, minPP: 280 },
-  { id: "fr_sport", label: "FR Sports Coupe (380-460 PP)", drivetrain: "FR", maxPP: 460, minPP: 380 },
-  { id: "awd_rally", label: "4WD / Turbo Street (420-520 PP)", drivetrain: "4WD", maxPP: 520, minPP: 420 },
-  { id: "mr_exotic", label: "MR Sports / Roadster (400-520 PP)", drivetrain: "MR", maxPP: 520, minPP: 400 },
-  { id: "us_muscle", label: "American Muscle (US, 400-540 PP)", countries: ["US"], maxPP: 540, minPP: 400 },
-  { id: "euro_gt", label: "European GT / Classic (DE/IT/GB/FR)", countries: ["DE", "IT", "GB", "FR"], maxPP: 560, minPP: 400 },
-  { id: "pickup", label: "Sport Truck / Pickup", maxPP: 500, minPP: 300, nameNeedles: ["ram", "silverado", "lightning", "tacoma", "midget", "sst"] },
+  { id: "kei", maxPP: 340, minPP: 220, maxLengthMm: 3400 },
+  { id: "ff_starter", drivetrain: "FF", maxPP: 410, minPP: 280 },
+  { id: "fr_sport", drivetrain: "FR", maxPP: 460, minPP: 380 },
+  { id: "awd_rally", drivetrain: "4WD", maxPP: 520, minPP: 420 },
+  { id: "mr_exotic", drivetrain: "MR", maxPP: 520, minPP: 400 },
+  { id: "us_muscle", countries: ["US"], maxPP: 540, minPP: 400 },
+  { id: "euro_gt", countries: ["DE", "IT", "GB", "FR"], maxPP: 560, minPP: 400 },
+  { id: "pickup", maxPP: 500, minPP: 300, nameNeedles: ["ram", "silverado", "lightning", "tacoma", "midget", "sst"] },
 ];
+
+// The kind of car ordered. Orders of 0.2.0 were saved with their English words.
+export function orderedKind(): string {
+  const kind: string = wantedState.categoryLabel;
+  return WANTED_PRESETS.some((preset: WantedPreset): boolean => preset.id == kind) ? text(`kind_${kind}`) : kind;
+}
 
 export function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): string {
   const fee: int = useVoucher && careerState.vouchersWanted > 0 ? 0 : WANTED_FINDER_FEE;
   const bal = credits();
   if (!bal.ok || bal.value < fee) {
     playSound("cancel", 0.7);
-    return `Need ${formatCredits(fee)} finder's fee.`;
+    return text("notEnough", [formatCredits(fee)]);
   }
 
   const all = cars();
   if (!all.ok) {
-    return "Car catalog unavailable.";
+    return text("orderNone");
   }
 
   const matches: string[] = [];
@@ -240,7 +245,7 @@ export function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): s
   }
 
   if (matches.length == 0) {
-    return "No matching cars found in catalog.";
+    return text("orderNone");
   }
 
   if (fee > 0) {
@@ -266,11 +271,11 @@ export function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): s
   wantedState.colour = 0;
   wantedState.price = usedPrice;
   wantedState.readyDay = today + 1;
-  wantedState.categoryLabel = preset.label;
+  wantedState.categoryLabel = preset.id;
   saveWanted();
 
   playSound("ok", 0.8);
-  return `Wanted request placed! Your dealer will deliver on Day ${wantedState.readyDay}.`;
+  return text("orderComes", [`${wantedState.readyDay}`]);
 }
 
 export function checkWantedArrivalNotice(): void {
@@ -288,18 +293,19 @@ export function checkWantedArrivalNotice(): void {
 
 export function claimWantedCar(): string {
   if (!wantedState.active) {
-    return "No active Wanted request.";
+    return text("orderNone");
   }
   const d = day();
   const today: int = d.ok ? d.value : 1;
   if (today < wantedState.readyDay) {
-    return `Still sourcing your car! Arrives on Day ${wantedState.readyDay} (today is Day ${today}).`;
+    return text("orderComes", [`${wantedState.readyDay}`]);
   }
-  const res = buyCar(wantedState.carId, wantedState.colour, wantedState.price);
+  const paid: int = wantedState.price;
+  const res = buyCar(wantedState.carId, wantedState.colour, paid);
   if (!res.ok) {
     playSound("cancel", 0.7);
     if (res.code == "not_enough_credits") {
-      return `Need ${formatCredits(wantedState.price)} to buy your Wanted car.`;
+      return text("notEnough", [formatCredits(wantedState.price)]);
     }
     return res.message;
   }
@@ -310,7 +316,7 @@ export function claimWantedCar(): string {
   wantedState.carId = "";
   saveWanted();
   playSound("coin", 0.85);
-  return `Purchased Wanted car: ${name}!`;
+  return text("bought", [name, formatCredits(paid)]);
 }
 
 export function sellCurrentCarWithValue(carId: string): string {
@@ -320,7 +326,7 @@ export function sellCurrentCarWithValue(carId: string): string {
   if (!res.ok) {
     playSound("cancel", 0.7);
     if (res.code == "last_car") {
-      return "You cannot sell the last car in your garage.";
+      return text("lastCar");
     }
     return res.message;
   }
@@ -329,5 +335,5 @@ export function sellCurrentCarWithValue(carId: string): string {
   const name = sp.ok ? sp.value.name : carId;
   const come = handOverOwedCars();
   const more: string = come.length > 0 ? " " + text("prizeCame", [come.join(", ")]) : "";
-  return `Sold ${name} for ${formatCredits(val)}.${more}`;
+  return text("sold", [name, formatCredits(val)]) + more;
 }

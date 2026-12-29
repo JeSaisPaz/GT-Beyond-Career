@@ -85,7 +85,7 @@ export function bubble(what: string, x: float, y: float): Shape[] {
   ];
 }
 
-// 12,345 without the game's word for credits, for beside its picture.
+// 12,345 as the game writes it in the player's language, without its word for credits.
 export function plainCredits(amount: int): string {
   return formatCredits(amount).replace("Cr.", "").replace("Cr", "").trim();
 }

@@ -555,52 +555,52 @@ export function getAllStaticEvents(): EventDef[] {
     { maxPP: 950, maxTire: "R3" }, 25000, 0, "fixed",
     [{ id: "m1_tsukuba", course: "tsukuba_ps2", laps: 3, startType: "delayed", playerDelaySec: 8, opponentDelays: [0, 2, 4], aiSkill: 65 }],
     undefined, undefined, "Driving Missions", "mission", "rx8_types_03", ["civic_r_97", "s2000_99", "integra_r_98"],
-    "Loaner RX-8 Type S: overcome an 8-second staggered deficit in 3 laps of Tsukuba!"));
+    "note_sp_pass_tsukuba"));
   e.push(makeEvent(139, "sp_slipstream", "Mission: Slipstream Battle", "GT4", "special", "nat_a",
     { maxPP: 950, maxTire: "R3" }, 50000, 0, "fixed",
     [{ id: "m2_testcourse", course: "testcourse_ps2", laps: 3, startType: "rolling", mood: "sunset", aiSkill: 82 }],
     "r89c_89", undefined, "Driving Missions", "mission", "r34_gtr_v2_nur_02", ["r34_gtr_v_99", "r34_gtr_v2_00", "r34_gtr_m_01"],
-    "Loaner R34 GT-R V-Spec II Nur: draft the 3-car pack on Test Course to steal 1st at the line!"));
+    "note_sp_slipstream"));
   e.push(makeEvent(140, "sp_mission34", "Mission 34: One-Lap Magic (Nurb)", "GT4", "special", "int_b",
     { maxPP: 950, maxTire: "R3" }, 100000, 0, "fixed",
     [{ id: "m34_nurb", course: "nurburgring_ps2", laps: 1, startType: "delayed", playerDelaySec: 65, opponentDelays: [0, 14, 28], mood: "overcast", aiSkill: 72 }],
     "_190e_evo2_91", undefined, "Driving Missions", "mission", "slr_mclaren_03", ["_300sl_coupe_54", "_190e_evo2_91", "clk55_00"],
-    "Legendary GT4 Mission 34 tribute! Wait 65s in the SLR McLaren, then hunt down the 300 SL on Nordschleife."));
+    "note_sp_mission34"));
   e.push(makeEvent(141, "sp_lemans_magic", "Mission: One-Lap Magic (Sarthe)", "GT4", "special", "int_a",
     { maxPP: 950, maxTire: "R3" }, 100000, 0, "fixed",
     [{ id: "m_sarthe", course: "sarthe_old_ps2", laps: 1, startType: "delayed", playerDelaySec: 25, opponentDelays: [0, 6, 12], mood: "twilight", aiSkill: 80 }],
     "exp_speed8_03", undefined, "Driving Missions", "mission", "sauber_mercedes_c9_89", ["xjr9_race_88", "r92cp_92", "_787b_91"],
-    "Group C twilight showdown: catch the Le Mans legends down the Mulsanne Straight in 1 lap!"));
+    "note_sp_lemans_magic"));
   e.push(makeEvent(142, "sp_amg_academy", "AMG Driving Academy (Nordschleife)", "GT5", "special", "nat_a",
     { maxPP: 950, maxTire: "R3" }, 60000, 0, "fixed",
     [{ id: "amg_nurb", course: "nurburgring_ps2", laps: 1, goalKind: "time", goalValue: 465.0, mood: "overcast" }],
     "clk_gtr_race_98", undefined, "Special Showdowns", "time_attack", "slr_mclaren_03", undefined,
-    "Beat 7:45.000 in a full Nordschleife hotlap in the Mercedes-Benz SLR McLaren!"));
+    "note_sp_amg_academy"));
   e.push(makeEvent(143, "sp_grand_tour", "Grand Tour: Italian Riviera", "GT5", "special", "nat_a",
     { maxPP: 950, maxTire: "R3" }, 75000, 0, "fixed",
     [{ id: "gt_capri", course: "capri_ps2", laps: 2, mood: "sunset", aiSkill: 78 }, { id: "gt_monaco", course: "montecarlo_ps2", laps: 4, mood: "sunset", aiSkill: 82 }],
     "enzo_ferrari_02_psp", undefined, "Special Showdowns", "mission", "countach_25th_88", ["alfa_gt_32_v6_24v_04", "countach_lp400_74", "cizeta_v16t_94"],
-    "Scenic Italian-Riviera sunset tour from Costa di Amalfi to Cote d'Azur!"));
+    "note_sp_grand_tour"));
   e.push(makeEvent(144, "sp_veyron_400", "Bugatti Veyron 400 km/h Trial", "GT5-6", "special", "int_b",
     { maxPP: 950, maxTire: "R3" }, 150000, 0, "fixed",
     [{ id: "veyron_speed", course: "testcourse_ps2", laps: 1, goalKind: "speed", goalValue: 400.0, mood: "sunset" }],
     undefined, undefined, "Special Showdowns", "speed_trial", "veyron_16_4_09_psp", undefined,
-    "Break the 400 km/h barrier in the Bugatti Veyron 16.4 at Test Course!"));
+    "note_sp_veyron_400"));
   e.push(makeEvent(145, "sp_riviera_duel", "Ferrari vs Lamborghini Duel", "GT5-6", "special", "int_b",
     { maxPP: 950, maxTire: "R3" }, 100000, 0, "fixed",
     [{ id: "duel_monaco", course: "montecarlo_ps2", laps: 3, mood: "sunset", aiSkill: 86 }, { id: "duel_capri", course: "capri_ps2", laps: 2, mood: "sunset", aiSkill: 86 }],
     "countach_lp400_74_sp_color", undefined, "Special Showdowns", "mission", "enzo_ferrari_02_psp", ["countach_25th_88"],
-    "Poster-car 1v1 showdown along the Mediterranean coast!"));
+    "note_sp_riviera_duel"));
   e.push(makeEvent(146, "sp_loeb_rally", "Classic Rally Time Trials (Loeb)", "GT5", "special", "int_b",
     { maxPP: 950, maxTire: "R3", rallySurface: "any" }, 80000, 0, "fixed",
     [{ id: "loeb_chamonix", course: "nursnow_ps2", laps: 1, goalKind: "time", goalValue: 132.0, mood: "fog" }],
     "gt_by_citroen_08_sp_color", undefined, "Special Showdowns", "time_attack", "xsara_wrc_99", undefined,
-    "Beat 2:12.000 through snowy Chamonix in the Citroen Xsara Rally Car!"));
+    "note_sp_loeb_rally"));
   e.push(makeEvent(147, "sp_senna_monaco", "Senna Monaco Formula Tribute", "GT6", "special", "super",
     { maxPP: 950, maxTire: "R3" }, 200000, 0, "fixed",
     [{ id: "senna_monaco", course: "montecarlo_ps2", laps: 1, goalKind: "time", goalValue: 82.0, mood: "overcast" }],
     "f2007_07", undefined, "Special Showdowns", "time_attack", "formula_gran_turismo_04", undefined,
-    "Set a blistering 1:22.000 pole lap around Cote d'Azur to win the Ferrari F2007!"));
+    "note_sp_senna_monaco"));
 
   cachedEvents = e;
   return cachedEvents;
@@ -641,12 +641,12 @@ export function getWeeklyBounties(): EventDef[] {
       { maxPP: ppTier, maxTire: "S2" }, 35000, 0, "fixed",
       [{ id: `w${week}_ta`, course: trackA, laps: 1, goalKind: "time", goalValue: targetA }],
       undefined, undefined, "Weekly Bounties", "bounty", undefined, undefined,
-      `Beat ${Math.round(targetA)}s at <= ${ppTier} PP to win 35,000 Cr + 1 Free Wanted Car Voucher!`),
+      "note_bounty_ta"),
     makeEvent(149, `bounty_ud_w${week}`, `Week ${week} Underdog (-50 PP) Bounty`, "Beyond", "bounty", "none",
       { maxPP: ppTier - 50, maxTire: "S2" }, 45000, 0, "fixed",
       [rId(`w${week}_ud`, trackB, 4, "sunset", 84)],
       undefined, undefined, "Weekly Bounties", "bounty", undefined, undefined,
-      `Win with a car <= ${ppTier - 50} PP against ${ppTier} PP rivals for 45,000 Cr + 1 Free Tuning Part Voucher!`),
+      "note_bounty_ud"),
   ];
 }
 

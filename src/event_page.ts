@@ -5,12 +5,11 @@ import { formatCredits } from "gtts:time";
 import { ask, closePage, openPage, text, updatePage } from "gtts:ui";
 import type { MapEvent, MapPlace, Shape } from "gtts:ui";
 import { openCarPage } from "./car_page";
-import { TIRE_LABELS } from "./constants";
 import { BLACK, DIM, GOLD, INK, WHITE, block, helpLine, image, numberIn, words } from "./draw";
 import type { FreePage } from "./draw";
 import { carName, drivenCar } from "./garage";
 import { checkCarEligibility, countriesText, makersText, modelsText } from "./pp";
-import { courseName, lapsText, launchSingleRound, roundText, scaledPrizes, startChampionshipSeries } from "./runner";
+import { courseName, lapsText, launchSingleRound, noteText, roundText, scaledPrizes, startChampionshipSeries } from "./runner";
 import { activeChamp, bestPositionForRound, careerState } from "./state";
 import type { EntryRules, EventDef } from "./types";
 import { openActiveChampPage, openGtPage } from "./ui";
@@ -39,7 +38,7 @@ function isLent(ev: EventDef): boolean {
 
 // A course's name for its small tile.
 function tileName(name: string): string {
-  return name.replace("Twin Ring ", "").replace(" Circuit East Course", " East").replace(" Short Course", " Short").replace(" Course", "").replace(" trail", "");
+  return name.replace("Circuit de la Comunitat Valenciana ", "").replace("Twin Ring ", "").replace(" Circuit East Course", " East").replace(" Short Course", " Short").replace(" Course", "").replace(" trail", "");
 }
 
 // Which cars may enter, in a few words.
@@ -77,7 +76,7 @@ function factsOf(ev: EventDef): string[][] {
   const single: boolean = ev.rounds.length == 1;
   const rows: string[][] = [];
   if (isLent(ev)) {
-    rows.push([text("evLent"), carName(ev.loanerCar ?? ""), WHITE]);
+    rows.push(["", carName(ev.loanerCar ?? ""), WHITE]); // over the whole width: the line below says it is lent
   } else {
     rows.push([text("evLimit"), ev.rules.maxPP >= 900 ? text("evNoLimit") : `${ev.rules.maxPP} PP`, WHITE]);
     rows.push([text("evCars"), carsText(ev.rules), WHITE]);
@@ -85,7 +84,7 @@ function factsOf(ev: EventDef): string[][] {
   if (ev.rules.rallySurface != null) {
     rows.push([text("evSurface"), text(`surface_${ev.rules.rallySurface}`), WHITE]);
   } else {
-    rows.push([text("evTyres"), TIRE_LABELS[ev.rules.maxTire] ?? ev.rules.maxTire, WHITE]);
+    rows.push([text("evTyres"), text(`tyre_${ev.rules.maxTire}`), WHITE]);
   }
   rows.push([text(single ? "evWinner" : "evRace"), formatCredits(money), GOLD]);
   if (ev.champBonus > 0) {
@@ -115,7 +114,7 @@ function waysOf(ev: EventDef): Way[] {
   if (ev.rounds.length > 1) {
     ways.push({ id: "single", label: text("waySingle"), help: text("waySingleHelp") });
   } else {
-    ways.push({ id: "start", label: text("wayStart"), help: ev.note ?? roundText(ev.rounds[0]) + "." + prizeText(ev) });
+    ways.push({ id: "start", label: text("wayStart"), help: ev.note != null ? noteText(ev) : roundText(ev.rounds[0]) + "." + prizeText(ev) });
   }
   if (ev.roulette != null || (ev.prizeCar != null && ev.prizeCar != "")) {
     ways.push({ id: "prize", label: text("wayPrize"), help: text(careerState.prizesClaimed[ev.id] == true ? "wayPrizeHad" : "wayPrizeHelp") });
@@ -162,7 +161,7 @@ function layOut(ev: EventDef): void {
   for (let i = 0; i < eventFacts.length; i++) {
     const y: float = 59.5 + i.toFloat() * 16.2;
     draw.push(words(eventFacts[i][0], 259.0, y, 14, DIM, "left", 84.0));
-    draw.push(words(eventFacts[i][1], 451.0, y, 14, eventFacts[i][2], "right", 106.0));
+    draw.push(words(eventFacts[i][1], 451.0, y, 14, eventFacts[i][2], "right", eventFacts[i][0] == "" ? 192.0 : 106.0));
   }
   wayPlaces = [];
   for (let i = 0; i < eventWays.length; i++) {

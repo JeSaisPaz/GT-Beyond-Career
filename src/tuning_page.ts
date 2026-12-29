@@ -7,13 +7,12 @@ import { formatCredits } from "gtts:time";
 import { ask, closePage, openPage, text, updatePage } from "gtts:ui";
 import type { AnswerEvent, MapEvent, MapPlace, PageCar, Shape } from "gtts:ui";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
-import { thousands } from "./car_page";
-import { BLACK, INK, PALE, SOFT, block, helpLine, image, numberIn, words } from "./draw";
+import { BLACK, INK, PALE, SOFT, block, helpLine, image, numberIn, plainCredits, words } from "./draw";
 import type { FreePage } from "./draw";
 import { chooseColour, colourName, drivenCar, drivenColour, getCarTune, ownedColours } from "./garage";
 import { evaluateCarPerf } from "./pp";
 import { careerState, saveTunes } from "./state";
-import { buyOrTogglePart, partEquipped, partOwned, performChassisRefresh, performOilChange, setPartEquipped, syncNativeGarageSetup } from "./tuning";
+import { buyOrTogglePart, partEquipped, partGains, partName, partOwned, performChassisRefresh, performOilChange, setPartEquipped, syncNativeGarageSetup } from "./tuning";
 import type { CarTuneState, TuningPartDef } from "./types";
 
 interface Choice {
@@ -95,10 +94,10 @@ function partChoices(carId: string, tune: CarTuneState, field: string): Choice[]
     const cost: string = free ? text("free") : formatCredits(part.cost);
     out.push({
       label: owned ? text(`part_${part.id}`) : `${text(`part_${part.id}`)}, ${cost}`,
-      help: part.desc,
+      help: partGains(part),
       pick: (): void => {
         if (!owned) {
-          pay(part.name, cost, (): string => buyOrTogglePart(carId, part, free));
+          pay(partName(part), cost, (): string => buyOrTogglePart(carId, part, free));
         } else if (partEquipped(tune, part)) {
           afterWork("");
         } else {
@@ -120,7 +119,7 @@ function fieldsOf(carId: string): Field[] {
     out.push({
       label: text(`field_${field}`),
       value: on == null ? text("partStock") : text(`part_${on.id}`),
-      help: on == null ? text("fieldHelp") : `${on.name}: ${on.desc}`,
+      help: on == null ? text("fieldHelp") : partGains(on),
       choices: partChoices(carId, tune, field),
     });
   }
@@ -207,7 +206,7 @@ function headOfShop(): Shape[] {
     }
     const rows: string[][] = [
       [text("figPoints"), `${perf.pp} PP`],
-      [text("figWeight"), `${thousands(perf.effectiveKg)} kg`],
+      [text("figWeight"), `${plainCredits(perf.effectiveKg)} kg`],
       [text("figDrive"), spec.value.drivetrain == "" ? "-" : spec.value.drivetrain],
       [text("field_oil"), fields[PART_FIELDS.length].value],
       [text("field_chassis"), fields[PART_FIELDS.length + 1].value],

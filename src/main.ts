@@ -1,7 +1,9 @@
 // Main entry point for GT Beyond Career.
 import { on } from "gtts:events";
 import type { FramePayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
+import { formatCredits } from "gtts:time";
 import { notify, registerMenuTile, text } from "gtts:ui";
+import { FRESH_START_CREDITS } from "./constants";
 import { checkAndAwardLicenceBonuses } from "./licences";
 import {
   activeLaunchCarId,
@@ -34,7 +36,7 @@ export function main(): void {
     upgradeSave();
     const fresh: boolean = bootstrapFreshStartIfNeeded();
     if (fresh) {
-      setPendingTicker(text("freshStart"));
+      setPendingTicker(text("freshStart", [formatCredits(FRESH_START_CREDITS)]));
     }
     refreshUsedLotIfNeeded();
     checkWantedArrivalNotice();

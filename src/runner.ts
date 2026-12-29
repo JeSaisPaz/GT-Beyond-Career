@@ -47,6 +47,13 @@ export function roundText(round: RoundDef): string {
   return `${courseName(round)}, ${lapsText(round)}`;
 }
 
+// What a mission or a bounty is about, in the player's language.
+export function noteText(ev: EventDef): string {
+  const given = ev.rounds[0].goalValue;
+  const goal: int = given == null ? 0 : Math.round(given);
+  return text(ev.note ?? "", [`${goal}`, `${ev.rules.maxPP}`, `${ev.rules.maxPP + 50}`, formatCredits(scaledPrizes(ev.basePrize)[0])]);
+}
+
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
 
 export let activeLaunchMood: SceneMood = "day";
@@ -249,7 +256,6 @@ export function handleVanillaRaceNerf(prize: int): void {
 // Launch a single round (Dual Entry: Single Race, Mission, Time Attack, Speed Trial, or Bounty).
 export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string) => void): void {
   if (roundIndex < 0 || roundIndex >= ev.rounds.length) {
-    onError("Invalid round index.");
     return;
   }
   const round = ev.rounds[roundIndex];
@@ -260,7 +266,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
   } else {
     const cur = drivenCar();
     if (!cur.ok || cur.value.carId == "") {
-      onError("Select a car in Single Player / Garage first!");
+      onError(text("whyNoCar"));
       return;
     }
     playerCar = cur.value.carId;
@@ -286,7 +292,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
       carId: isLoaner ? ev.loanerCar : undefined,
       goal: { kind: round.goalKind, value: round.goalValue },
       laps: round.laps,
-      text: ev.note ?? ev.name,
+      text: ev.note == null ? ev.name : noteText(ev),
       playerSetup,
       physics: playerPhysics ?? undefined,
       onEnd: (result: RaceResult): void => onSingleFinished(ev, round, result, true),
@@ -355,10 +361,10 @@ function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, man
         careerState.bountyClaimed[ev.id] = true;
         if (ev.id.includes("bounty_ta")) {
           careerState.vouchersWanted = careerState.vouchersWanted + 1;
-          setPendingTicker(`Weekly Time Attack cleared! +1 Free Wanted Car Voucher!`);
+          setPendingTicker(text("wonVoucherCar"));
         } else {
           careerState.vouchersTuning = careerState.vouchersTuning + 1;
-          setPendingTicker(`Weekly Underdog Bounty won! +1 Free Tuning Part Voucher!`);
+          setPendingTicker(text("wonVoucherPart"));
         }
       }
     }
@@ -367,7 +373,7 @@ function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, man
     if (ev.rounds.length == 1) {
       awardEventCompletionPrize(ev);
     } else {
-      setPendingTicker(`Won ${ev.name} (${roundText(round)})!`);
+      setPendingTicker(text("wonRace", [ev.name, roundText(round)]));
     }
   }
 
@@ -385,7 +391,7 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
   } else {
     const cur = drivenCar();
     if (!cur.ok || cur.value.carId == "") {
-      onError("Select an eligible car in your Garage first!");
+      onError(text("whyNoCar"));
       return;
     }
     playerCar = cur.value.carId;
@@ -422,14 +428,14 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
 
 export function launchNextChampionshipRound(onError: (msg: string) => void): void {
   if (activeChamp == null) {
-    onError("No active championship.");
+    onError(text("champNone"));
     return;
   }
   const ev = findEventById(activeChamp.eventId);
   if (ev == null || activeChamp.roundIndex >= ev.rounds.length) {
     activeChamp = null;
     saveActiveChamp();
-    onError("Championship already completed.");
+    onError(text("champNone"));
     return;
   }
 
@@ -488,7 +494,7 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
     return;
   }
   if (!result.finished) {
-    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex + 1} retired. Resume anytime from GT Mode.`);
+    setPendingTicker(text("champRetired", [ev.name]));
     pendingOpenChampMenu = true;
     return;
   }
@@ -534,11 +540,11 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
       }
       awardEventCompletionPrize(ev);
     } else {
-      setPendingTicker(`${ev.name} finished (${activeChamp.playerPoints} pts vs ${bestAi} pts).`);
+      setPendingTicker(text("champLost", [ev.name, `${activeChamp.playerPoints}`, `${bestAi}`]));
     }
     activeChamp = null;
   } else {
-    setPendingTicker(`${ev.name}: Round ${activeChamp.roundIndex}/${ev.rounds.length} complete (${activeChamp.playerPoints} pts)!`);
+    setPendingTicker(text("champGoesOn", [ev.name, `${activeChamp.roundIndex}`, `${ev.rounds.length}`, `${activeChamp.playerPoints}`]));
     pendingOpenChampMenu = true;
   }
 
@@ -552,7 +558,7 @@ function awardEventCompletionPrize(ev: EventDef): void {
 
   if (ev.prizeMode == "roulette" && ev.roulette != null && ev.roulette.length >= 2) {
     careerState.roulettes.push({ eventId: ev.id, win: random(0, ev.roulette.length - 1) });
-    setPendingTicker(`CHAMPION! ${ev.name} won - Prize Car Roulette ready!`);
+    setPendingTicker(text("wonSpin", [ev.name]));
     return;
   }
 
@@ -562,17 +568,17 @@ function awardEventCompletionPrize(ev: EventDef): void {
       const sp = carSpec(ev.prizeCar);
       const cname = sp.ok ? sp.value.name : ev.prizeCar;
       if (awardCar(ev.prizeCar)) {
-        setPendingTicker(`CHAMPION! ${ev.name} won! Prize Car added: ${cname}`);
+        setPendingTicker(text("wonCar", [ev.name, cname]));
       } else {
-        setPendingTicker(`CHAMPION! ${ev.name} won! ${text("prizeWaits", [cname])}`);
+        setPendingTicker(`${text("wonEvent", [ev.name])} ${text("prizeWaits", [cname])}`);
       }
     } else {
-      setPendingTicker(`CHAMPION! ${ev.name} won again! (Once-only prize car already claimed)`);
+      setPendingTicker(text("wonAgain", [ev.name]));
     }
     return;
   }
 
-  setPendingTicker(`CHAMPION! ${ev.name} cleared!`);
+  setPendingTicker(text("wonEvent", [ev.name]));
 }
 
 // =========================================================================
@@ -632,24 +638,24 @@ function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string
   const rowsFor = (highlight: int): string[][] => {
     const rows: string[][] = [];
     for (let i = 0; i < carNames.length; i++) {
-      rows.push([`#${i + 1}`, carNames[i], i == highlight ? (finished ? "WINNER!" : "<<<") : ""]);
+      rows.push([`#${i + 1}`, carNames[i], i == highlight ? (finished ? text("prizeHad") : "<<<") : ""]);
     }
     return rows;
   };
 
   const opened = openPage({
-    title: "GT3 Prize Car Roulette",
+    title: text("rouletteTitle"),
     subtitle: eventName,
     background: "menu",
-    help: "Spinning the 4-car championship roulette...",
+    help: text("rouletteSpins"),
     items: [
-      { kind: "heading", text: `Champion Reward: ${eventName}` },
+      { kind: "heading", text: text("rouletteOne") },
       { kind: "cars", id: "cars_preview", cars: cars, onPress: (): void => {} },
-      { kind: "table", id: "roulette_table", head: ["Slot", "Prize Car", "Status"], rows: rowsFor(0), marked: 0 },
+      { kind: "table", id: "roulette_table", head: ["", text("wayPrize"), ""], rows: rowsFor(0), marked: 0 },
       {
         kind: "button",
         id: "claim",
-        text: "Spinning...",
+        text: text("rouletteSpins"),
         value: "",
         disabled: true,
         onPress: (): void => {
@@ -685,10 +691,10 @@ function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string
         const given: boolean = settleRoulette(wonId);
         playSound("coin", 0.95);
         updatePage(pageId, {
-          help: given ? `${wonName} added to your garage!` : text("prizeWaits", [wonName]),
+          help: given ? text("rouletteWon", [wonName]) : text("prizeWaits", [wonName]),
           items: [
             { id: "roulette_table", rows: rowsFor(winIdx), marked: winIdx },
-            { id: "claim", text: `Claimed: ${wonName}`, value: "Continue", disabled: false },
+            { id: "claim", text: text("goOn"), value: "", disabled: false },
           ],
         });
       } else {
@@ -707,5 +713,5 @@ function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string
 export function abandonActiveChampionship(): void {
   activeChamp = null;
   saveActiveChamp();
-  ask({ title: "Championship Abandoned", text: "Your active championship series was cleared. Round trophies stay saved." });
+  ask({ title: text("evSeries"), text: text("champQuitDone") });
 }

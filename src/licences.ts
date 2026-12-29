@@ -108,7 +108,7 @@ export function checkAndAwardLicenceBonuses(): int {
         careerState.licenceClaimed[k] = true;
         addCredits(s.def.bronzeBonus);
         totalAwarded = totalAwarded + s.def.bronzeBonus;
-        lastNotice = text("licenceAward", [s.def.name, "Bronze", formatCredits(s.def.bronzeBonus), `${s.def.payoutPct}`]);
+        lastNotice = text("licenceAward", [text(`licence_${s.def.tier}`), text("bronze"), formatCredits(s.def.bronzeBonus), `${s.def.payoutPct}`]);
       }
     }
     if (lvl >= 2) {
@@ -117,7 +117,7 @@ export function checkAndAwardLicenceBonuses(): int {
         careerState.licenceClaimed[k] = true;
         addCredits(s.def.silverBonus);
         totalAwarded = totalAwarded + s.def.silverBonus;
-        lastNotice = text("licenceAward", [s.def.name, "Silver", formatCredits(s.def.silverBonus), `${s.def.payoutPct}`]);
+        lastNotice = text("licenceAward", [text(`licence_${s.def.tier}`), text("silver"), formatCredits(s.def.silverBonus), `${s.def.payoutPct}`]);
       }
     }
     if (lvl >= 3) {
@@ -126,7 +126,7 @@ export function checkAndAwardLicenceBonuses(): int {
         careerState.licenceClaimed[k] = true;
         addCredits(s.def.goldBonus);
         totalAwarded = totalAwarded + s.def.goldBonus;
-        lastNotice = text("licenceAward", [s.def.name, "Gold", formatCredits(s.def.goldBonus), `${s.def.payoutPct}`]);
+        lastNotice = text("licenceAward", [text(`licence_${s.def.tier}`), text("gold"), formatCredits(s.def.goldBonus), `${s.def.payoutPct}`]);
       }
     }
   }
@@ -139,21 +139,4 @@ export function checkAndAwardLicenceBonuses(): int {
     }
   }
   return totalAwarded;
-}
-
-export function licenceDisplayName(tier: LicenceTier): string {
-  switch (tier) {
-    case "nat_b":
-      return "National B";
-    case "nat_a":
-      return "National A";
-    case "int_b":
-      return "International B";
-    case "int_a":
-      return "International A";
-    case "super":
-      return "Super (S)";
-    default:
-      return "Open";
-  }
 }

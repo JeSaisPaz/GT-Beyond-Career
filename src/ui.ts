@@ -16,12 +16,12 @@ import { drivenCar } from "./garage";
 
 function moneyText(): string {
   const c = credits();
-  return c.ok ? formatCredits(c.value) : "0 Cr";
+  return formatCredits(c.ok ? c.value : 0);
 }
 
 function dayText(): string {
   const d = day();
-  return d.ok ? `Day ${d.value}` : "Day 1";
+  return text("day", [`${d.ok ? d.value : 1}`]);
 }
 
 // =========================================================================
@@ -59,15 +59,15 @@ export function openMapPage(): void {
   for (const hall of HALLS) {
     places.push({
       id: hall.id,
-      label: hall.label,
+      label: text(`place_${hall.id}`),
       x: hall.x,
       y: hall.y,
       width: hall.width,
       height: hall.height,
       picture: `hall_${hall.id}`,
       help: running != null && running.hall == hall.id
-        ? `Championship under way: ${running.name}`
-        : `${hall.name}: ${hall.about}. ${won[hall.id] ?? 0} of ${total[hall.id] ?? 0} won`,
+        ? text("champRuns", [running.name])
+        : text("mapHelp", [text(`hall_${hall.id}`), text(`about_${hall.id}`), `${won[hall.id] ?? 0}`, `${total[hall.id] ?? 0}`]),
     });
   }
   let chosen: string = lastHall;
@@ -76,7 +76,7 @@ export function openMapPage(): void {
   }
   openPages = [];
   openGtPage({
-    title: "GT MODE",
+    title: text("tileCareer"),
     subtitle: `${dayText()} | ${moneyText()}`,
     items: [
       {
@@ -122,7 +122,7 @@ export function openHallPage(hallId: string): void {
   }
   const last = lastCards[hallId];
   openGtPage({
-    title: hall.name.toUpperCase(),
+    title: text(`hall_${hall.id}`),
     subtitle: `${dayText()} | ${moneyText()}`,
     background: "menu",
     items: [
@@ -145,19 +145,19 @@ export function openHallPage(hallId: string): void {
 
 function cardHelp(ev: EventDef, car: CarPerfSummary | nil): string {
   if (!hasCarFor(ev.rules)) {
-    return "Locked: the game has no car of this brand. A mod can add one.";
+    return text("cardLocked");
   }
   if (activeChamp != null && activeChamp.eventId == ev.id) {
-    return `Championship under way: round ${activeChamp.roundIndex + 1} of ${ev.rounds.length} is next`;
+    return text("cardRuns", [`${activeChamp.roundIndex + 1}`, `${ev.rounds.length}`]);
   }
   if (ev.loanerCar != null && ev.loanerCar != "") {
-    return "You drive a loan car.";
+    return text("evLentReady");
   }
   if (car == null) {
-    return "Choose a car in Single Player first.";
+    return text("whyNoCar");
   }
   const check = checkCarEligibility(car.carId, ev.rules, car);
-  return check.eligible ? `You can enter with your ${car.name}` : `Your car cannot enter: ${check.reasons[0]}`;
+  return check.eligible ? text("cardReady", [car.name]) : text("cardRefused", [check.reasons[0]]);
 }
 
 export function openActiveChampPage(): void {
@@ -171,45 +171,45 @@ export function openActiveChampPage(): void {
   }
   let pageId: string = "";
 
-  const rows: string[][] = [["You", `${activeChamp.playerPoints} pts`]];
+  const rows: string[][] = [[text("you"), `${activeChamp.playerPoints}`]];
   for (let i = 0; i < activeChamp.aiCars.length && i < 3; i++) {
     const sp = carSpec(activeChamp.aiCars[i]);
     const label = sp.ok ? sp.value.name : activeChamp.aiCars[i];
-    rows.push([`AI ${i + 1}: ${label}`, `${activeChamp.aiPoints[i]} pts`]);
+    rows.push([label, `${activeChamp.aiPoints[i]}`]);
   }
 
   const nextRd = ev.rounds[activeChamp.roundIndex];
   const opened = openPage({
     title: ev.name,
-    subtitle: `Round ${activeChamp.roundIndex + 1} of ${ev.rounds.length}`,
+    subtitle: text("champRace", [`${activeChamp.roundIndex + 1}`, `${ev.rounds.length}`]),
     background: "menu",
-    help: "Continue the championship or abandon it to race other events.",
+    help: text("champHelp"),
     items: [
-      { kind: "heading", text: "Championship Standings" },
-      { kind: "table", id: "standings", head: ["Driver", "Points"], rows, marked: 0 },
+      { kind: "heading", text: text("champTable") },
+      { kind: "table", id: "standings", head: [text("champDriver"), text("champPoints")], rows, marked: 0 },
       {
         kind: "button",
         id: "next_round",
-        text: `Start Round ${activeChamp.roundIndex + 1}: ${roundText(nextRd)}`,
-        value: "Race!",
+        text: text("champNext", [roundText(nextRd)]),
+        value: text("wayStart"),
         picture: "trophy_gold",
         onPress: (): void =>
           launchNextChampionshipRound((msg: string): void => {
             if (pageId != "") {
               updatePage(pageId, { help: msg });
             }
-            ask({ title: "Cannot Launch Round", text: msg });
+            ask({ title: text("evRefused"), text: msg });
           }),
       },
       {
         kind: "button",
         id: "abandon",
-        text: "Abandon Championship Series",
-        value: "Quit",
+        text: text("champQuit"),
+        value: "",
         onPress: (): void => {
           ask({
-            title: "Abandon Championship?",
-            text: "You will forfeit championship points for this run. Individual round trophies are kept.",
+            title: text("champQuit"),
+            text: text("champQuitAsk"),
             buttons: [text("yes"), text("no")],
             onAnswer: (a: AnswerEvent): void => {
               if (a.button == 0) {
@@ -242,24 +242,25 @@ export function openSettingsPage(): void {
     background: "menu",
     help: text("settingsHelp"),
     items: [
-      { kind: "heading", text: "Economy & Progression" },
+      { kind: "heading", text: text("setMoney") },
       {
         kind: "toggle",
         id: "set_nerf",
-        text: "Rebalance Vanilla Single Race Payouts (-85%)",
-        help: "Scales down native Single Race payouts to pocket change so career progression stays tight.",
+        text: text("setPay"),
+        help: text("setPayHelp"),
         on: s.nerfVanillaPayouts,
         onChange: (ev): void => {
           s.nerfVanillaPayouts = ev.on;
           saveCareer();
         },
       },
-      { kind: "heading", text: "Nitrous Oxide (NOS) & Race Atmosphere" },
+      { kind: "heading", text: text("setRace") },
       {
         kind: "choice",
         id: "set_nos_btn",
-        text: "Nitrous Trigger Button (or PC Key N / Left Shift)",
-        options: ["SELECT", "TRIANGLE", "L", "R"],
+        text: text("setButton"),
+        help: text("setButtonHelp"),
+        options: ["SELECT", text("triangle"), "L", "R"],
         index: s.nosButton,
         onChange: (ev): void => {
           s.nosButton = ev.index;
@@ -269,7 +270,7 @@ export function openSettingsPage(): void {
       {
         kind: "toggle",
         id: "set_nos_hud",
-        text: "Show Live NOS Bottle HUD Gauge",
+        text: text("setGauge"),
         on: s.showNosHud,
         onChange: (ev): void => {
           s.showNosHud = ev.on;
@@ -279,8 +280,8 @@ export function openSettingsPage(): void {
       {
         kind: "toggle",
         id: "set_scene",
-        text: "Dynamic Twilight / Night / Fog Lighting",
-        help: "Applies gtts:scene atmosphere to Endurance & Special Events.",
+        text: text("setLight"),
+        help: text("setLightHelp"),
         on: s.enableAtmosphere,
         onChange: (ev): void => {
           s.enableAtmosphere = ev.on;

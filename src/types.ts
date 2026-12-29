@@ -181,9 +181,7 @@ export interface CareerSave {
 export interface TuningPartDef {
   readonly id: string;
   readonly category: "engine" | "forced" | "chassis" | "handling" | "tires" | "nitrous";
-  readonly name: string;
   readonly cost: int;
-  readonly desc: string;
   readonly powerBonusPct: int;
   readonly weightDeltaPct: int;
   readonly gripBonusPct: int;
@@ -197,7 +195,6 @@ export interface TuningPartDef {
 
 export interface LicenceBlockDef {
   readonly tier: LicenceTier;
-  readonly name: string;
   readonly blocks: string[];
   readonly bronzeBonus: int;
   readonly silverBonus: int;
@@ -207,9 +204,6 @@ export interface LicenceBlockDef {
 
 export interface HallMeta {
   readonly id: HallId;
-  readonly name: string;
-  readonly about: string;
-  readonly label: string; // under its place on the map
   readonly x: int; // where pictures/hall_<id>.png lies on pictures/map.png, in dots of the 480x272 screen
   readonly y: int;
   readonly width: int;

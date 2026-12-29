@@ -6,10 +6,11 @@ import { ask, closePage, openPage, text } from "gtts:ui";
 import type { AnswerEvent, PageItem } from "gtts:ui";
 import { openCarPage } from "./car_page";
 import { WANTED_FINDER_FEE } from "./constants";
+import { plainCredits } from "./draw";
 import { carName, colourName, drivenCar, drivenColour, ownedColours } from "./garage";
 import { careerState, usedLotState, wantedState } from "./state";
 import type { UsedCarListing } from "./types";
-import { WANTED_PRESETS, buyUsedListing, claimWantedCar, placeWantedRequest, refreshUsedLotIfNeeded, sellCurrentCarWithValue } from "./used_cars";
+import { WANTED_PRESETS, buyUsedListing, claimWantedCar, orderedKind, placeWantedRequest, refreshUsedLotIfNeeded, sellCurrentCarWithValue } from "./used_cars";
 import type { WantedPreset } from "./used_cars";
 
 const PRICE_STEPS: int[] = [10000, 20000, 40000, 80000];
@@ -126,10 +127,10 @@ function openUsedCar(carId: string): void {
     colour: one.colour,
     subtitle: price,
     rows: [
-      [text("figKm"), `${formatKm(one.mileageKm)} km`],
+      [text("figKm"), `${plainCredits(one.mileageKm)} km`],
       [text("figUsed"), `${price} (-${one.discountPct}%)`],
     ],
-    buyHelp: text("buyHelp", [formatKm(one.mileageKm), moneyNow()]),
+    buyHelp: text("buyHelp", [plainCredits(one.mileageKm), moneyNow()]),
     onBuy: (): void => askYesNo(text("buyTitle"), text("buyAsk", [carName(carId), price]), (): void => {
       const told: string = buyUsedListing(at);
       closePage(page);
@@ -139,10 +140,6 @@ function openUsedCar(carId: string): void {
   });
 }
 
-function formatKm(km: int): string {
-  return `${Math.floor(km.toFloat() / 1000.0)},${`${km % 1000}`.padStart(3, "0")}`;
-}
-
 // ---- orders
 
 function wantedItem(): PageItem {
@@ -150,7 +147,7 @@ function wantedItem(): PageItem {
   return {
     kind: "button",
     id: "wanted",
-    text: ready ? text("orderReady", [carName(wantedState.carId)]) : text("orderWaits", [wantedState.categoryLabel]),
+    text: ready ? text("orderReady", [carName(wantedState.carId)]) : text("orderWaits", [orderedKind()]),
     value: ready ? formatCredits(wantedState.price) : text("day", [`${wantedState.readyDay}`]),
     help: text(ready ? "orderReadyHelp" : "orderWaitsHelp"),
     onPress: (): void => {
@@ -188,7 +185,7 @@ function openOrderPage(): void {
     items: WANTED_PRESETS.map((preset: WantedPreset): PageItem => ({
       kind: "button",
       id: preset.id,
-      text: preset.label,
+      text: text(`kind_${preset.id}`),
       value: fee,
       onPress: (): void => {
         const told: string = placeWantedRequest(preset, free);
