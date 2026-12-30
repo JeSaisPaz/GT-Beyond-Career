@@ -22,9 +22,10 @@ import {
   recordSeriesFinish,
   saveActiveChamp,
   saveCareer,
+  setActiveChamp,
   setPendingTicker,
 } from "./state";
-import { buildPlayerPhysicsForCar, buildPlayerSetupForCar, clearRaceTuning, prepareRaceTuning } from "./tuning";
+import { buildPlayerPhysicsForCar, buildPlayerSetupForCar, clearRaceTuning, noteLaunchPhysicsSent } from "./tuning";
 import type { EntryRules, EventDef, RoundDef, SceneMood, WonRoulette } from "./types";
 
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
@@ -87,6 +88,31 @@ export function noteText(ev: EventDef): string {
   const given = ev.rounds[0].goalValue;
   const goal: int = given == null ? 0 : Math.round(given);
   return text(ev.note ?? "", [`${goal}`, `${ev.rules.maxPP}`, `${ev.rules.maxPP + 50}`, formatCredits(scaledPrizes(ev.basePrize)[0])]);
+}
+
+// Returns true if the course surface is tarmac so tyre setup fields are accepted by gtts:setup.
+export function isCoursePaved(courseId: string, rules: EntryRules): boolean {
+  const info = allCourses().find((each) => each.courseId == courseId) ?? null;
+  if (info != null) {
+    return info.surface == "tarmac";
+  }
+  const low: string = courseId.toLowerCase();
+  if (
+    low.includes("grandcanyon") ||
+    low.includes("tahiti_maze") ||
+    low.includes("nursnow") ||
+    low.includes("yosemite_dirt") ||
+    low.includes("smtsouth") ||
+    low.includes("icerace") ||
+    low.includes("_dirt") ||
+    low.includes("_snow")
+  ) {
+    return false;
+  }
+  if (rules.rallySurface != null) {
+    return low.includes("capri");
+  }
+  return true;
 }
 
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
@@ -196,6 +222,8 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
     }
   }
 
+  const resolved = resolveRoundCourse(round);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
   const out: OpponentSpec[] = [];
   const delays = round.opponentDelays ?? [];
   for (let i = 0; i < chosen.length && i < 3; i++) {
@@ -213,7 +241,7 @@ export function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCar
       aiSkill: skill,
       startDelaySeconds: delaySec > 0 ? delaySec : undefined,
       colour: paints.ok && paints.value.length > 0 ? paints.value[i % paints.value.length].index : 0,
-      setup: ev.rules.rallySurface == null ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
+      setup: paved ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
     });
   }
   return out;
@@ -318,7 +346,8 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
 
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   const resolved = resolveRoundCourse(round);
-  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar, paved);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(playerCar);
   armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : playerCar);
 
@@ -341,6 +370,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
       onError(res.message);
       return;
     }
+    noteLaunchPhysicsSent(playerPhysics != null);
     backFromRace = true;
     closePage();
     return;
@@ -368,6 +398,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
     onError(res.message);
     return;
   }
+  noteLaunchPhysicsSent(playerPhysics != null);
   backFromRace = true;
   closePage();
 }
@@ -450,7 +481,7 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
     aiCars.push(opp.carId);
   }
 
-  activeChamp = {
+  setActiveChamp({
     eventId: ev.id,
     carId: playerCar,
     colour: ev.loanerCar != null && ev.loanerCar != "" ? 0 : drivenColour(playerCar),
@@ -459,10 +490,10 @@ export function startChampionshipSeries(ev: EventDef, onError: (msg: string) => 
     aiPoints: [0, 0, 0],
     aiCars,
     finished: false,
-  };
+  });
   saveActiveChamp();
   launchNextChampionshipRound((msg: string): void => {
-    activeChamp = null; // it never began
+    setActiveChamp(null); // it never began
     saveActiveChamp();
     onError(msg);
   });
@@ -475,7 +506,7 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
   }
   const ev = findEventById(activeChamp.eventId);
   if (ev == null || activeChamp.roundIndex >= ev.rounds.length) {
-    activeChamp = null;
+    setActiveChamp(null);
     saveActiveChamp();
     onError(text("champNone"));
     return;
@@ -504,7 +535,8 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
   const opponents = buildOpponentsForEvent(ev, round, activeChamp.aiCars);
   const prizes = scaledPrizes(ev.basePrize);
   const resolved = resolveRoundCourse(round);
-  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId, paved);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(activeChamp.carId);
   armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : activeChamp.carId);
 
@@ -527,6 +559,7 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
     onError(res.message);
     return;
   }
+  noteLaunchPhysicsSent(playerPhysics != null);
   backFromRace = true;
   closePage();
 }
@@ -589,7 +622,7 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
     } else {
       setPendingTicker(text("champLost", [ev.name, `${activeChamp.playerPoints}`, `${bestAi}`]));
     }
-    activeChamp = null;
+    setActiveChamp(null);
   } else {
     setPendingTicker(text("champGoesOn", [ev.name, `${activeChamp.roundIndex}`, `${ev.rounds.length}`, `${activeChamp.playerPoints}`]));
     pendingOpenChampMenu = true;
@@ -758,7 +791,7 @@ function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string
 }
 
 export function abandonActiveChampionship(): void {
-  activeChamp = null;
+  setActiveChamp(null);
   saveActiveChamp();
   ask({ title: text("evSeries"), text: text("champQuitDone") });
 }

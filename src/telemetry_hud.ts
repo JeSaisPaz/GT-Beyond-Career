@@ -45,9 +45,16 @@ function telemUsedColour(used: float): string {
   return "#e04030";
 }
 
-function telemOneDec(v: float): string {
+export function telemOneDec(v: float): string {
+  if (v != v) {
+    return "0.0";
+  }
   const n: int = Math.round(v * 10.0);
-  return `${n.toFloat() / 10.0}`;
+  const sign: string = n < 0 ? "-" : "";
+  const abs: int = n < 0 ? -n : n;
+  const whole: int = Math.floor(abs.toFloat() / 10.0);
+  const frac: int = abs - whole * 10;
+  return `${sign}${whole}.${frac}`;
 }
 
 export function clearTelemetryHud(): void {

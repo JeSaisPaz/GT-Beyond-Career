@@ -153,6 +153,31 @@ export function ensureProSetup(tune: CarTuneState): ProSetupState {
   return tune.proSetup;
 }
 
+export function hasCustomProSetup(pro?: ProSetupState): boolean {
+  if (pro == null) {
+    return false;
+  }
+  if (pro.tyreModel != "game") {
+    return true;
+  }
+  return (
+    Math.abs(pro.frontSpringMult - 1.0) > 0.01 ||
+    Math.abs(pro.rearSpringMult - 1.0) > 0.01 ||
+    pro.frontDampingRatio > 0.05 ||
+    pro.rearDampingRatio > 0.05 ||
+    Math.abs(pro.frontRideHeightMm) > 0.5 ||
+    Math.abs(pro.rearRideHeightMm) > 0.5 ||
+    pro.frontCamber < -0.05 ||
+    pro.rearCamber < -0.05 ||
+    Math.abs(pro.frontToe) > 0.02 ||
+    Math.abs(pro.rearToe) > 0.02 ||
+    pro.lsdPreload > 0.5 ||
+    pro.lsdAccel > 0.5 ||
+    pro.lsdDecel > 0.5 ||
+    pro.centreTorqueSplit >= 5.0
+  );
+}
+
 export function defaultTireForCategory(category: int, powerPs: int): TireGrade {
   if (category >= 2 || powerPs >= 550) {
     return "R1";
@@ -193,6 +218,10 @@ export function defaultTuneForCar(carId: string): CarTuneState {
 
 export function setTuneStore(next: { [key: string]: CarTuneState }): void {
   tuneStore = next;
+}
+
+export function setActiveChamp(next: ActiveChampState | nil): void {
+  activeChamp = next;
 }
 
 export function saveCareer(): void {

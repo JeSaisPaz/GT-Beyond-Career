@@ -4,6 +4,7 @@ import type { CarSpec } from "gtts:cars";
 import { text } from "gtts:ui";
 import { TUNING_PARTS, tireRank } from "./constants";
 import { getCarTune } from "./garage";
+import { hasCustomProSetup } from "./state";
 import type { CarTuneState, EntryRules, TireGrade } from "./types";
 
 export interface CarPerfSummary {
@@ -109,7 +110,8 @@ export function isTuneStock(tune: CarTuneState): boolean {
     tune.brakes == 0 &&
     !tune.aero &&
     tune.suspension == 0 &&
-    !tune.nos
+    !tune.nos &&
+    !hasCustomProSetup(tune.proSetup)
   );
 }
 

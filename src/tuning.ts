@@ -16,7 +16,7 @@ import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants
 import { drivenCar, drivenColour, drivesOnTrack, getCarTune } from "./garage";
 import { composeCarPhysics } from "./physics_setup";
 import { evaluateCarPerf } from "./pp";
-import { careerState, saveCareer, saveTunes } from "./state";
+import { careerState, hasCustomProSetup, saveCareer, saveTunes } from "./state";
 import type { CarTuneState, TuningPartDef } from "./types";
 
 const NOS_HUD_ID: string = "gtbc_nos";
@@ -33,6 +33,8 @@ let lastDrawnPct: int = -1;
 let activeRaceCarId: string = "";
 let cachedBaseSetup: CarPhysics | nil = null;
 let racePhysicsApplied: boolean = false;
+let launchPhysicsSent: boolean = false;
+let pendingReplaySafeNotice: boolean = false;
 let lastDynPower: float = 1.0;
 let lastDynFrontGrip: float = 1.0;
 let lastDynRearGrip: float = 1.0;
@@ -207,8 +209,13 @@ export function performChassisRefresh(carId: string): string {
   return text("bodyDone");
 }
 
-export function buildPlayerSetupForCar(carId: string): CarSetup {
+export function buildPlayerSetupForCar(carId: string, paved: boolean = true): CarSetup {
   const tune = getCarTune(carId);
+  if (!paved) {
+    return {
+      traction: tune.traction,
+    };
+  }
   const setup: CarSetup = {
     tyresFront: tune.tire,
     tyresRear: tune.tire,
@@ -235,7 +242,7 @@ export function buildPlayerPhysicsForCar(carId: string): PhysicsSpec | nil {
   }
   const steps: int = currentPhysicsSteps();
   const tune = getCarTune(carId);
-  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0);
+  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0, false);
   if (carPhys == null && steps <= 1) {
     return null;
   }
@@ -267,7 +274,15 @@ function clampFloat(v: float, lo: float, hi: float): float {
 
 // --- Live Race Physics & Nitrous (NOS) Runtime ---
 
-export function prepareRaceTuning(overrideCarId: string): void {
+export function noteLaunchPhysicsSent(sent: boolean): void {
+  launchPhysicsSent = sent;
+}
+
+export function hideTuningHudForReplay(): void {
+  hide(NOS_HUD_ID);
+}
+
+export function prepareRaceTuning(overrideCarId: string, enduranceArmed: boolean = false): void {
   let carId: string = overrideCarId;
   if (carId == "") {
     const cur = drivenCar();
@@ -275,6 +290,9 @@ export function prepareRaceTuning(overrideCarId: string): void {
       carId = cur.value.carId;
     }
   }
+  const hadPriorPhysics: boolean = launchPhysicsSent || racePhysicsApplied;
+  launchPhysicsSent = false;
+  pendingReplaySafeNotice = false;
   nosActiveInRace = false;
   nosBottlePct = 0.0;
   nosFiringLast = false;
@@ -288,6 +306,30 @@ export function prepareRaceTuning(overrideCarId: string): void {
   lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
 
+  // Replay-safe mode skips resetPhysics(), setPhysics(), and NOS push() completely so replays stay saveable.
+  if (careerState.settings.replaySafeMode) {
+    if (carId != "" && drivesOnTrack(carId)) {
+      activeRaceCarId = carId;
+      const tune = getCarTune(carId);
+      const perf = evaluateCarPerf(carId);
+      if (
+        (perf != null && !perf.isStock) ||
+        tune.nos ||
+        hasCustomProSetup(tune.proSetup) ||
+        currentPhysicsSteps() > 1 ||
+        enduranceArmed
+      ) {
+        pendingReplaySafeNotice = true;
+      }
+    }
+    return;
+  }
+
+  // Clear any physics set by launchRace() or a previous run before reading carSetup(0) so values never compound.
+  if (hadPriorPhysics) {
+    resetPhysics();
+  }
+
   // Nothing of the player's car goes onto one the game or an event lends.
   if (carId == "" || !drivesOnTrack(carId)) {
     return;
@@ -296,21 +338,13 @@ export function prepareRaceTuning(overrideCarId: string): void {
   const tune = getCarTune(carId);
   const perf = evaluateCarPerf(carId);
 
-  // Replay-safe mode skips setPhysics() and NOS push() completely so replays stay saveable.
-  if (careerState.settings.replaySafeMode) {
-    if ((perf != null && !perf.isStock) || tune.nos) {
-      message(text("replaySafeMsg"), 3.0);
-    }
-    return;
-  }
-
   const base = carSetup(0);
   if (base.ok) {
     cachedBaseSetup = base.value;
   }
 
   const steps: int = currentPhysicsSteps();
-  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0) : null;
+  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0, false) : null;
   if (carPhys != null || steps > 1) {
     const spec: PhysicsSpec = {
       stepsPerFrame: steps > 1 ? steps : undefined,
@@ -327,6 +361,19 @@ export function prepareRaceTuning(overrideCarId: string): void {
     nosBottlePct = 100.0;
     buildNosHud();
     drawNosHud(false);
+  }
+}
+
+export function onRaceGoTuning(): void {
+  if (pendingReplaySafeNotice) {
+    pendingReplaySafeNotice = false;
+    message(text("replaySafeMsg"), 3.0);
+  }
+  if (!careerState.settings.replaySafeMode && activeRaceCarId != "" && cachedBaseSetup == null && !racePhysicsApplied && !launchPhysicsSent) {
+    const base = carSetup(0);
+    if (base.ok) {
+      cachedBaseSetup = base.value;
+    }
   }
 }
 
@@ -356,7 +403,7 @@ export function applyDynamicRaceModifiers(
     return;
   }
   const tune = getCarTune(activeRaceCarId);
-  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip);
+  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip, true);
   lastDynPower = pScale;
   lastDynFrontGrip = fGrip;
   lastDynRearGrip = rGrip;
@@ -366,9 +413,6 @@ export function applyDynamicRaceModifiers(
     if (applied.ok) {
       racePhysicsApplied = true;
     }
-  } else if (racePhysicsApplied) {
-    resetPhysics();
-    racePhysicsApplied = false;
   }
 }
 
@@ -379,6 +423,8 @@ export function clearRaceTuning(): void {
   lastDrawnPct = -1;
   activeRaceCarId = "";
   cachedBaseSetup = null;
+  launchPhysicsSent = false;
+  pendingReplaySafeNotice = false;
   lastDynPower = 1.0;
   lastDynFrontGrip = 1.0;
   lastDynRearGrip = 1.0;

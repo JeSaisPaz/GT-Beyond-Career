@@ -1,7 +1,7 @@
 // Scripted Endurance Hall simulation for vanilla GT Beyond 0.7.0 (GTTS 1.8.0):
 // 4-wheel tyre wear & temp driven by live telemetry(0), virtual fuel tank, and manual S/F pit stops.
 import { carSpec } from "gtts:cars";
-import { car } from "gtts:gameplay";
+import { car, race } from "gtts:gameplay";
 import { hide, message, show } from "gtts:hud";
 import type { RectShape, TextShape } from "gtts:hud";
 import { held, key } from "gtts:input";
@@ -178,6 +178,10 @@ export function armEnduranceForRace(round: RoundDef, isEnduranceHall: boolean, c
   }
 }
 
+export function isEnduranceArmed(): boolean {
+  return endArmed && careerState.settings.enableEnduranceSim;
+}
+
 export function isEnduranceNeeded(): boolean {
   return endActive && careerState.settings.enableEnduranceSim && !careerState.settings.replaySafeMode;
 }
@@ -190,6 +194,11 @@ export function startEnduranceOnGrid(): void {
   endActive = true;
   endHeadText.text = text("endHudTyres");
   drawEnduranceHud(true);
+}
+
+export function pauseEnduranceForReplay(): void {
+  resetEnduranceRuntime();
+  hide(ENDURANCE_HUD_ID);
 }
 
 export function clearEndurance(): void {
@@ -276,7 +285,7 @@ function drawEnduranceHud(force: boolean): void {
   show(ENDURANCE_HUD_ID, endHudShapes);
 }
 
-export function enduranceOnLap(carIndex: int, replay: boolean): void {
+export function enduranceOnLap(carIndex: int, lap: int, replay: boolean): void {
   if (!endActive || replay || carIndex != 0) {
     return;
   }
@@ -289,7 +298,9 @@ export function enduranceOnLap(carIndex: int, replay: boolean): void {
   }
   endFuelAtLapStart = endFuelL;
 
-  if (endPitPhase == "requested") {
+  const st = race();
+  const isFinalLap: boolean = st.ok && st.value.laps > 0 && lap >= st.value.laps;
+  if (endPitPhase == "requested" && !isFinalLap) {
     const missingFrac: float = endFuelCapL > 0.0 ? endClamp(1.0 - endFuelL / endFuelCapL, 0.0, 1.0) : 0.0;
     endPitDurationSec = endClamp(6.0 + 3.0 * missingFrac, 6.0, 9.0);
     endPitTimerSec = endPitDurationSec;

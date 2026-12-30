@@ -54,7 +54,31 @@ function proSlider(
   };
 }
 
-export function openProSetupPage(carId: string): void {
+function trimUtf8Bytes(s: string, maxBytes: int): string {
+  let bytes: int = 0;
+  let i: int = 0;
+  while (i < s.length) {
+    const code: int = s.charCodeAt(i);
+    let stepBytes: int = 1;
+    let stepChars: int = 1;
+    if (code >= 55296 && code <= 56319 && i + 1 < s.length) {
+      stepBytes = 4;
+      stepChars = 2;
+    } else if (code >= 2048) {
+      stepBytes = 3;
+    } else if (code >= 128) {
+      stepBytes = 2;
+    }
+    if (bytes + stepBytes > maxBytes) {
+      return s.slice(0, i);
+    }
+    bytes = bytes + stepBytes;
+    i = i + stepChars;
+  }
+  return s;
+}
+
+export function openProSetupPage(carId: string, onDone?: () => void): void {
   const tune = getCarTune(carId);
   const pro = ensureProSetup(tune);
   const spec = carSpec(carId);
@@ -62,6 +86,7 @@ export function openProSetupPage(carId: string): void {
   const hasCustomSusp: boolean = tune.suspension >= 2;
   const isAwd: boolean = spec.ok && spec.value.drivetrain == "4WD";
   const modelIdx: int = pro.tyreModel == "magic" ? 2 : pro.tyreModel == "smooth" ? 1 : 0;
+  let reopening: boolean = false;
 
   const items: PageItem[] = [
     { kind: "heading", text: text("proHeadTyres") },
@@ -137,22 +162,28 @@ export function openProSetupPage(carId: string): void {
       tune.proSetup = defaultProSetup();
       saveTunes();
       playSound("ok", 0.7);
+      reopening = true;
       if (proPageId != "") {
         closePage(proPageId);
         proPageId = "";
       }
-      openProSetupPage(carId);
+      openProSetupPage(carId, onDone);
     },
   });
 
   const sub: string = spec.ok ? `${spec.value.name} (${tune.tire})` : carId;
   const opened = openPage({
     title: text("proTitle"),
-    subtitle: sub.length > 60 ? sub.slice(0, 60) : sub,
+    subtitle: trimUtf8Bytes(sub, 64),
     background: "menu",
     help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proHelp"),
     car: { carId, colour: drivenColour(carId) },
     items,
+    onClose: (): void => {
+      if (!reopening && onDone != null) {
+        onDone();
+      }
+    },
   });
   if (opened.ok) {
     proPageId = opened.value;

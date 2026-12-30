@@ -9,7 +9,7 @@ import { HALLS } from "./constants";
 import { checkCarEligibility, evaluateCarPerf, hasCarFor } from "./pp";
 import type { CarPerfSummary } from "./pp";
 import { abandonActiveChampionship, launchNextChampionshipRound, roundText } from "./runner";
-import { activeChamp, careerState, drivenCar, eventPlace, saveCareer } from "./state";
+import { activeChamp, careerState, eventPlace, saveCareer } from "./state";
 import type { EventDef, HallMeta } from "./types";
 import { openEventPage } from "./event_page";
 import { drivenCar } from "./garage";
@@ -237,7 +237,15 @@ export function openActiveChampPage(): void {
 export function openSettingsPage(): void {
   const s = careerState.settings;
   const stepsIndex: int = s.physicsSteps == 4 ? 2 : s.physicsSteps == 2 ? 1 : 0;
-  openPage({
+  let settingsPageId: string = "";
+  const syncPitHelp = (): void => {
+    if (settingsPageId != "") {
+      updatePage(settingsPageId, {
+        items: [{ id: "set_pit_btn", help: text(s.pitButton == s.nosButton ? "setPitBtnClash" : "setPitBtnHelp") }],
+      });
+    }
+  };
+  const opened = openPage({
     title: text("settingsTitle"),
     subtitle: "GT Beyond Career v0.4.0",
     background: "menu",
@@ -300,6 +308,7 @@ export function openSettingsPage(): void {
         onChange: (ev): void => {
           s.pitButton = ev.index;
           saveCareer();
+          syncPitHelp();
         },
       },
       {
@@ -323,6 +332,7 @@ export function openSettingsPage(): void {
         onChange: (ev): void => {
           s.nosButton = ev.index;
           saveCareer();
+          syncPitHelp();
         },
       },
       {
@@ -348,4 +358,7 @@ export function openSettingsPage(): void {
       },
     ],
   });
+  if (opened.ok) {
+    settingsPageId = opened.value;
+  }
 }

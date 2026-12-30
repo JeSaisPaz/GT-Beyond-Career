@@ -3,7 +3,7 @@ import { addCredits, challenge, credits, day, setCredits, statistics } from "gtt
 import { buyCar, carSpec, cars, colours, currentCar, giveCar, makers, selectCar, sellCar, setSetup, setup } from "gtts:cars";
 import type { CarSpec, CarView, CarsResult } from "gtts:cars";
 import { on } from "gtts:events";
-import type { FramePayload, LapPayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
+import type { FramePayload, LapPayload, MenuOpenPayload, RaceEndPayload, RaceFinishPayload, RaceGridPayload, RacePausePayload, TilePressPayload } from "gtts:events";
 import { car, courses, launchChallenge, launchRace, race } from "gtts:gameplay";
 import type { CarSetup, CourseInfo, OpponentSpec, RaceResult, TyreName } from "gtts:gameplay";
 import { hide, message, show } from "gtts:hud";
@@ -703,6 +703,31 @@ function ensureProSetup(tune: CarTuneState): ProSetupState {
   return tune.proSetup;
 }
 
+function hasCustomProSetup(pro?: ProSetupState): boolean {
+  if (pro == null) {
+    return false;
+  }
+  if (pro.tyreModel != "game") {
+    return true;
+  }
+  return (
+    Math.abs(pro.frontSpringMult - 1.0) > 0.01 ||
+    Math.abs(pro.rearSpringMult - 1.0) > 0.01 ||
+    pro.frontDampingRatio > 0.05 ||
+    pro.rearDampingRatio > 0.05 ||
+    Math.abs(pro.frontRideHeightMm) > 0.5 ||
+    Math.abs(pro.rearRideHeightMm) > 0.5 ||
+    pro.frontCamber < -0.05 ||
+    pro.rearCamber < -0.05 ||
+    Math.abs(pro.frontToe) > 0.02 ||
+    Math.abs(pro.rearToe) > 0.02 ||
+    pro.lsdPreload > 0.5 ||
+    pro.lsdAccel > 0.5 ||
+    pro.lsdDecel > 0.5 ||
+    pro.centreTorqueSplit >= 5.0
+  );
+}
+
 function defaultTireForCategory(category: int, powerPs: int): TireGrade {
   if (category >= 2 || powerPs >= 550) {
     return "R1";
@@ -743,6 +768,10 @@ function defaultTuneForCar(carId: string): CarTuneState {
 
 function setTuneStore(next: { [key: string]: CarTuneState }): void {
   tuneStore = next;
+}
+
+function setActiveChamp(next: ActiveChampState | nil): void {
+  activeChamp = next;
 }
 
 function saveCareer(): void {
@@ -1217,6 +1246,7 @@ function upgradeSave(): void {
 
 
 
+
 interface CarPerfSummary {
   readonly carId: string;
   readonly name: string;
@@ -1320,7 +1350,8 @@ function isTuneStock(tune: CarTuneState): boolean {
     tune.brakes == 0 &&
     !tune.aero &&
     tune.suspension == 0 &&
-    !tune.nos
+    !tune.nos &&
+    !hasCustomProSetup(tune.proSetup)
   );
 }
 
@@ -1788,31 +1819,6 @@ function finiteOr(v: float | nil, fallback: float): float {
   return v;
 }
 
-function hasCustomProSetup(pro?: ProSetupState): boolean {
-  if (pro == null) {
-    return false;
-  }
-  if (pro.tyreModel != "game") {
-    return true;
-  }
-  return (
-    Math.abs(pro.frontSpringMult - 1.0) > 0.01 ||
-    Math.abs(pro.rearSpringMult - 1.0) > 0.01 ||
-    pro.frontDampingRatio > 0.05 ||
-    pro.rearDampingRatio > 0.05 ||
-    Math.abs(pro.frontRideHeightMm) > 0.5 ||
-    Math.abs(pro.rearRideHeightMm) > 0.5 ||
-    pro.frontCamber < -0.05 ||
-    pro.rearCamber < -0.05 ||
-    Math.abs(pro.frontToe) > 0.02 ||
-    Math.abs(pro.rearToe) > 0.02 ||
-    pro.lsdPreload > 0.5 ||
-    pro.lsdAccel > 0.5 ||
-    pro.lsdDecel > 0.5 ||
-    pro.centreTorqueSplit >= 5.0
-  );
-}
-
 // Pacejka Magic Formula preset scaled by equipped tire compound (strictly inside GTTS 1.8.0 bounds).
 function buildMagicTyreModel(tire: TireGrade): TyreModel {
   let bLat: float = 9.5;
@@ -1945,7 +1951,7 @@ function buildAxleSuspension(
   }
   // Never emit damperBump/Rebound together with dampingRatio; only dampingRatio is sent here.
   if (level >= 2 && dampingRatio > 0.05) {
-    dampVal = clampPhys(finiteOr(dampingRatio, 0.7), 0.2, 3.0);
+    dampVal = clampPhys(finiteOr(dampingRatio, 0.7), 0.1, 3.0);
     hasAny = true;
   }
   if (baseAxle.rideHeight != null) {
@@ -1993,14 +1999,35 @@ function buildAxleSuspension(
   return out;
 }
 
+function buildSmoothRoadFor(baseTyre: TyreNumbers | nil): GroundCurves | nil {
+  const full = buildSmoothRoadCurves();
+  if (baseTyre == null || baseTyre.road == null) {
+    return full;
+  }
+  let anyCurve: boolean = false;
+  const out: GroundCurves = {};
+  if (baseTyre.road.limit != null) {
+    out.limit = full.limit;
+    anyCurve = true;
+  }
+  if (baseTyre.road.slipLat != null) {
+    out.slipLat = full.slipLat;
+    anyCurve = true;
+  }
+  return anyCurve ? out : null;
+}
+
 function buildAxleTyre(
   baseTyre: TyreNumbers | nil,
   tireGrade: TireGrade,
   mode: string,
-  gripScale: float
+  gripScale: float,
+  forceGrip: boolean
 ): TyreNumbers | nil {
-  const scaleOk: boolean = Math.abs(gripScale - 1.0) > 0.003;
-  if (!scaleOk && mode == "game") {
+  const scaleOk: boolean = forceGrip || Math.abs(gripScale - 1.0) > 0.003;
+  const smoothRoad: GroundCurves | nil = mode == "smooth" ? buildSmoothRoadFor(baseTyre) : null;
+  const hasModel: boolean = mode == "magic";
+  if (!scaleOk && smoothRoad == null && !hasModel) {
     return null;
   }
   const out: TyreNumbers = {};
@@ -2008,9 +2035,9 @@ function buildAxleTyre(
     const baseGrip: float = baseTyre != null && baseTyre.grip != null ? finiteOr(baseTyre.grip, 1.0) : 1.0;
     out.grip = clampPhys(baseGrip * clampPhys(finiteOr(gripScale, 1.0), 0.1, 10.0), 0.05, 10.0);
   }
-  if (mode == "smooth") {
-    out.road = buildSmoothRoadCurves();
-  } else if (mode == "magic") {
+  if (smoothRoad != null) {
+    out.road = smoothRoad;
+  } else if (hasModel) {
     out.model = buildMagicTyreModel(tireGrade);
   }
   return out;
@@ -2026,13 +2053,15 @@ function buildLsdNumbers(preload: float, accelPct: float, decelPct: float): Diff
 
 // Composes tuning factors, real mechanical suspension/differential/tyre settings, and dynamic endurance modifiers.
 // Returns null when nothing differs from stock so callers can skip setPhysics().
+// Set forceDynamicFields when updating live endurance modifiers so omitted fields never stay stuck at prior values.
 function composeCarPhysics(
   perf: CarPerfSummary,
   tune: CarTuneState,
   base: CarPhysics | nil,
   dynPowerScale: float,
   dynFrontGrip: float,
-  dynRearGrip: float
+  dynRearGrip: float,
+  forceDynamicFields: boolean = false
 ): CarPhysics | nil {
   const pro = tune.proSetup;
   const tyreMode: string = pro != null ? pro.tyreModel : "game";
@@ -2048,9 +2077,9 @@ function composeCarPhysics(
   const brakeMult: float = clampPhys(perf.brakeMult, 0.7, 2.5);
   const downforceMult: float = clampPhys(perf.downforceMult, 0.7, 3.0);
 
-  const hasPower: boolean = Math.abs(powerMult - 1.0) > 0.005;
+  const hasPower: boolean = forceDynamicFields || Math.abs(powerMult - 1.0) > 0.005;
   const hasWeight: boolean = Math.abs(weightMult - 1.0) > 0.005;
-  const hasGrip: boolean = Math.abs(gripMult - 1.0) > 0.005;
+  const hasGrip: boolean = (forceDynamicFields && base == null) || Math.abs(gripMult - 1.0) > 0.005;
   const hasBrakes: boolean = Math.abs(brakeMult - 1.0) > 0.005;
   const hasDownforce: boolean = Math.abs(downforceMult - 1.0) > 0.005;
 
@@ -2059,8 +2088,8 @@ function composeCarPhysics(
   let diffOut: Differentials | nil = null;
 
   if (base != null) {
-    const tf = buildAxleTyre(base.tyres?.front, tune.tire, tyreMode, fGrip);
-    const tr = buildAxleTyre(base.tyres?.rear, tune.tire, tyreMode, rGrip);
+    const tf = buildAxleTyre(base.tyres?.front, tune.tire, tyreMode, fGrip, forceDynamicFields);
+    const tr = buildAxleTyre(base.tyres?.rear, tune.tire, tyreMode, rGrip, forceDynamicFields);
     if (tf != null || tr != null) {
       tyresOut = {};
       if (tf != null) {
@@ -2174,6 +2203,8 @@ let lastDrawnPct: int = -1;
 let activeRaceCarId: string = "";
 let cachedBaseSetup: CarPhysics | nil = null;
 let racePhysicsApplied: boolean = false;
+let launchPhysicsSent: boolean = false;
+let pendingReplaySafeNotice: boolean = false;
 let lastDynPower: float = 1.0;
 let lastDynFrontGrip: float = 1.0;
 let lastDynRearGrip: float = 1.0;
@@ -2348,8 +2379,13 @@ function performChassisRefresh(carId: string): string {
   return text("bodyDone");
 }
 
-function buildPlayerSetupForCar(carId: string): CarSetup {
+function buildPlayerSetupForCar(carId: string, paved: boolean = true): CarSetup {
   const tune = getCarTune(carId);
+  if (!paved) {
+    return {
+      traction: tune.traction,
+    };
+  }
   const setup: CarSetup = {
     tyresFront: tune.tire,
     tyresRear: tune.tire,
@@ -2376,7 +2412,7 @@ function buildPlayerPhysicsForCar(carId: string): PhysicsSpec | nil {
   }
   const steps: int = currentPhysicsSteps();
   const tune = getCarTune(carId);
-  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0);
+  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0, false);
   if (carPhys == null && steps <= 1) {
     return null;
   }
@@ -2408,7 +2444,15 @@ function clampFloat(v: float, lo: float, hi: float): float {
 
 // --- Live Race Physics & Nitrous (NOS) Runtime ---
 
-function prepareRaceTuning(overrideCarId: string): void {
+function noteLaunchPhysicsSent(sent: boolean): void {
+  launchPhysicsSent = sent;
+}
+
+function hideTuningHudForReplay(): void {
+  hide(NOS_HUD_ID);
+}
+
+function prepareRaceTuning(overrideCarId: string, enduranceArmed: boolean = false): void {
   let carId: string = overrideCarId;
   if (carId == "") {
     const cur = drivenCar();
@@ -2416,6 +2460,9 @@ function prepareRaceTuning(overrideCarId: string): void {
       carId = cur.value.carId;
     }
   }
+  const hadPriorPhysics: boolean = launchPhysicsSent || racePhysicsApplied;
+  launchPhysicsSent = false;
+  pendingReplaySafeNotice = false;
   nosActiveInRace = false;
   nosBottlePct = 0.0;
   nosFiringLast = false;
@@ -2429,6 +2476,30 @@ function prepareRaceTuning(overrideCarId: string): void {
   lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
 
+  // Replay-safe mode skips resetPhysics(), setPhysics(), and NOS push() completely so replays stay saveable.
+  if (careerState.settings.replaySafeMode) {
+    if (carId != "" && drivesOnTrack(carId)) {
+      activeRaceCarId = carId;
+      const tune = getCarTune(carId);
+      const perf = evaluateCarPerf(carId);
+      if (
+        (perf != null && !perf.isStock) ||
+        tune.nos ||
+        hasCustomProSetup(tune.proSetup) ||
+        currentPhysicsSteps() > 1 ||
+        enduranceArmed
+      ) {
+        pendingReplaySafeNotice = true;
+      }
+    }
+    return;
+  }
+
+  // Clear any physics set by launchRace() or a previous run before reading carSetup(0) so values never compound.
+  if (hadPriorPhysics) {
+    resetPhysics();
+  }
+
   // Nothing of the player's car goes onto one the game or an event lends.
   if (carId == "" || !drivesOnTrack(carId)) {
     return;
@@ -2437,21 +2508,13 @@ function prepareRaceTuning(overrideCarId: string): void {
   const tune = getCarTune(carId);
   const perf = evaluateCarPerf(carId);
 
-  // Replay-safe mode skips setPhysics() and NOS push() completely so replays stay saveable.
-  if (careerState.settings.replaySafeMode) {
-    if ((perf != null && !perf.isStock) || tune.nos) {
-      message(text("replaySafeMsg"), 3.0);
-    }
-    return;
-  }
-
   const base = carSetup(0);
   if (base.ok) {
     cachedBaseSetup = base.value;
   }
 
   const steps: int = currentPhysicsSteps();
-  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0) : null;
+  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0, false) : null;
   if (carPhys != null || steps > 1) {
     const spec: PhysicsSpec = {
       stepsPerFrame: steps > 1 ? steps : undefined,
@@ -2468,6 +2531,19 @@ function prepareRaceTuning(overrideCarId: string): void {
     nosBottlePct = 100.0;
     buildNosHud();
     drawNosHud(false);
+  }
+}
+
+function onRaceGoTuning(): void {
+  if (pendingReplaySafeNotice) {
+    pendingReplaySafeNotice = false;
+    message(text("replaySafeMsg"), 3.0);
+  }
+  if (!careerState.settings.replaySafeMode && activeRaceCarId != "" && cachedBaseSetup == null && !racePhysicsApplied && !launchPhysicsSent) {
+    const base = carSetup(0);
+    if (base.ok) {
+      cachedBaseSetup = base.value;
+    }
   }
 }
 
@@ -2497,7 +2573,7 @@ function applyDynamicRaceModifiers(
     return;
   }
   const tune = getCarTune(activeRaceCarId);
-  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip);
+  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip, true);
   lastDynPower = pScale;
   lastDynFrontGrip = fGrip;
   lastDynRearGrip = rGrip;
@@ -2507,9 +2583,6 @@ function applyDynamicRaceModifiers(
     if (applied.ok) {
       racePhysicsApplied = true;
     }
-  } else if (racePhysicsApplied) {
-    resetPhysics();
-    racePhysicsApplied = false;
   }
 }
 
@@ -2520,6 +2593,8 @@ function clearRaceTuning(): void {
   lastDrawnPct = -1;
   activeRaceCarId = "";
   cachedBaseSetup = null;
+  launchPhysicsSent = false;
+  pendingReplaySafeNotice = false;
   lastDynPower = 1.0;
   lastDynFrontGrip = 1.0;
   lastDynRearGrip = 1.0;
@@ -2768,6 +2843,10 @@ function armEnduranceForRace(round: RoundDef, isEnduranceHall: boolean, carId: s
   }
 }
 
+function isEnduranceArmed(): boolean {
+  return endArmed && careerState.settings.enableEnduranceSim;
+}
+
 function isEnduranceNeeded(): boolean {
   return endActive && careerState.settings.enableEnduranceSim && !careerState.settings.replaySafeMode;
 }
@@ -2780,6 +2859,11 @@ function startEnduranceOnGrid(): void {
   endActive = true;
   endHeadText.text = text("endHudTyres");
   drawEnduranceHud(true);
+}
+
+function pauseEnduranceForReplay(): void {
+  resetEnduranceRuntime();
+  hide(ENDURANCE_HUD_ID);
 }
 
 function clearEndurance(): void {
@@ -2866,7 +2950,7 @@ function drawEnduranceHud(force: boolean): void {
   show(ENDURANCE_HUD_ID, endHudShapes);
 }
 
-function enduranceOnLap(carIndex: int, replay: boolean): void {
+function enduranceOnLap(carIndex: int, lap: int, replay: boolean): void {
   if (!endActive || replay || carIndex != 0) {
     return;
   }
@@ -2879,7 +2963,9 @@ function enduranceOnLap(carIndex: int, replay: boolean): void {
   }
   endFuelAtLapStart = endFuelL;
 
-  if (endPitPhase == "requested") {
+  const st = race();
+  const isFinalLap: boolean = st.ok && st.value.laps > 0 && lap >= st.value.laps;
+  if (endPitPhase == "requested" && !isFinalLap) {
     const missingFrac: float = endFuelCapL > 0.0 ? endClamp(1.0 - endFuelL / endFuelCapL, 0.0, 1.0) : 0.0;
     endPitDurationSec = endClamp(6.0 + 3.0 * missingFrac, 6.0, 9.0);
     endPitTimerSec = endPitDurationSec;
@@ -3054,8 +3140,15 @@ function telemUsedColour(used: float): string {
 }
 
 function telemOneDec(v: float): string {
+  if (v != v) {
+    return "0.0";
+  }
   const n: int = Math.round(v * 10.0);
-  return `${n.toFloat() / 10.0}`;
+  const sign: string = n < 0 ? "-" : "";
+  const abs: int = n < 0 ? -n : n;
+  const whole: int = Math.floor(abs.toFloat() / 10.0);
+  const frac: int = abs - whole * 10;
+  return `${sign}${whole}.${frac}`;
 }
 
 function clearTelemetryHud(): void {
@@ -3252,7 +3345,7 @@ function makeUsedListing(carId: string): UsedCarListing | nil {
     discountPct = 70;
   }
   let usedPrice: int = Math.round(sp.value.price.toFloat() * (100 - discountPct).toFloat() / 100.0);
-  usedPrice = (usedPrice / 50) * 50;
+  usedPrice = Math.floor(usedPrice.toFloat() / 50.0) * 50;
   if (usedPrice < 2500) {
     usedPrice = 2500;
   }
@@ -3387,7 +3480,7 @@ function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): string {
   const carId = matches[pickIdx];
   const sp = carSpec(carId);
   const retail: int = sp.ok ? sp.value.price : 20000;
-  let usedPrice: int = (Math.round(retail.toFloat() * 0.55) / 50) * 50;
+  let usedPrice: int = Math.floor(Math.round(retail.toFloat() * 0.55).toFloat() / 50.0) * 50;
   if (usedPrice < 3000) {
     usedPrice = 3000;
   }
@@ -4310,6 +4403,31 @@ function noteText(ev: EventDef): string {
   return text(ev.note ?? "", [`${goal}`, `${ev.rules.maxPP}`, `${ev.rules.maxPP + 50}`, formatCredits(scaledPrizes(ev.basePrize)[0])]);
 }
 
+// Returns true if the course surface is tarmac so tyre setup fields are accepted by gtts:setup.
+function isCoursePaved(courseId: string, rules: EntryRules): boolean {
+  const info = allCourses().find((each) => each.courseId == courseId) ?? null;
+  if (info != null) {
+    return info.surface == "tarmac";
+  }
+  const low: string = courseId.toLowerCase();
+  if (
+    low.includes("grandcanyon") ||
+    low.includes("tahiti_maze") ||
+    low.includes("nursnow") ||
+    low.includes("yosemite_dirt") ||
+    low.includes("smtsouth") ||
+    low.includes("icerace") ||
+    low.includes("_dirt") ||
+    low.includes("_snow")
+  ) {
+    return false;
+  }
+  if (rules.rallySurface != null) {
+    return low.includes("capri");
+  }
+  return true;
+}
+
 const CHAMP_POINTS: int[] = [10, 6, 4, 3];
 
 let activeLaunchMood: SceneMood = "day";
@@ -4417,6 +4535,8 @@ function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCars?: str
     }
   }
 
+  const resolved = resolveRoundCourse(round);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
   const out: OpponentSpec[] = [];
   const delays = round.opponentDelays ?? [];
   for (let i = 0; i < chosen.length && i < 3; i++) {
@@ -4434,7 +4554,7 @@ function buildOpponentsForEvent(ev: EventDef, round: RoundDef, fixedAiCars?: str
       aiSkill: skill,
       startDelaySeconds: delaySec > 0 ? delaySec : undefined,
       colour: paints.ok && paints.value.length > 0 ? paints.value[i % paints.value.length].index : 0,
-      setup: ev.rules.rallySurface == null ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
+      setup: paved ? { tyresFront: ev.rules.maxTire, tyresRear: ev.rules.maxTire } : undefined,
     });
   }
   return out;
@@ -4539,7 +4659,8 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
 
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
   const resolved = resolveRoundCourse(round);
-  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar, paved);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(playerCar);
   armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : playerCar);
 
@@ -4562,6 +4683,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
       onError(res.message);
       return;
     }
+    noteLaunchPhysicsSent(playerPhysics != null);
     backFromRace = true;
     closePage();
     return;
@@ -4589,6 +4711,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
     onError(res.message);
     return;
   }
+  noteLaunchPhysicsSent(playerPhysics != null);
   backFromRace = true;
   closePage();
 }
@@ -4671,7 +4794,7 @@ function startChampionshipSeries(ev: EventDef, onError: (msg: string) => void): 
     aiCars.push(opp.carId);
   }
 
-  activeChamp = {
+  setActiveChamp({
     eventId: ev.id,
     carId: playerCar,
     colour: ev.loanerCar != null && ev.loanerCar != "" ? 0 : drivenColour(playerCar),
@@ -4680,10 +4803,10 @@ function startChampionshipSeries(ev: EventDef, onError: (msg: string) => void): 
     aiPoints: [0, 0, 0],
     aiCars,
     finished: false,
-  };
+  });
   saveActiveChamp();
   launchNextChampionshipRound((msg: string): void => {
-    activeChamp = null; // it never began
+    setActiveChamp(null); // it never began
     saveActiveChamp();
     onError(msg);
   });
@@ -4696,7 +4819,7 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
   }
   const ev = findEventById(activeChamp.eventId);
   if (ev == null || activeChamp.roundIndex >= ev.rounds.length) {
-    activeChamp = null;
+    setActiveChamp(null);
     saveActiveChamp();
     onError(text("champNone"));
     return;
@@ -4725,7 +4848,8 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
   const opponents = buildOpponentsForEvent(ev, round, activeChamp.aiCars);
   const prizes = scaledPrizes(ev.basePrize);
   const resolved = resolveRoundCourse(round);
-  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId);
+  const paved: boolean = isCoursePaved(resolved.courseId, ev.rules);
+  const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId, paved);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(activeChamp.carId);
   armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : activeChamp.carId);
 
@@ -4748,6 +4872,7 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
     onError(res.message);
     return;
   }
+  noteLaunchPhysicsSent(playerPhysics != null);
   backFromRace = true;
   closePage();
 }
@@ -4810,7 +4935,7 @@ function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: Race
     } else {
       setPendingTicker(text("champLost", [ev.name, `${activeChamp.playerPoints}`, `${bestAi}`]));
     }
-    activeChamp = null;
+    setActiveChamp(null);
   } else {
     setPendingTicker(text("champGoesOn", [ev.name, `${activeChamp.roundIndex}`, `${ev.rounds.length}`, `${activeChamp.playerPoints}`]));
     pendingOpenChampMenu = true;
@@ -4979,7 +5104,7 @@ function openPrizeRoulettePage(won: WonRoulette, eventName: string, cars: string
 }
 
 function abandonActiveChampionship(): void {
-  activeChamp = null;
+  setActiveChamp(null);
   saveActiveChamp();
   ask({ title: text("evSeries"), text: text("champQuitDone") });
 }
@@ -5851,7 +5976,31 @@ function proSlider(
   };
 }
 
-function openProSetupPage(carId: string): void {
+function trimUtf8Bytes(s: string, maxBytes: int): string {
+  let bytes: int = 0;
+  let i: int = 0;
+  while (i < s.length) {
+    const code: int = s.charCodeAt(i);
+    let stepBytes: int = 1;
+    let stepChars: int = 1;
+    if (code >= 55296 && code <= 56319 && i + 1 < s.length) {
+      stepBytes = 4;
+      stepChars = 2;
+    } else if (code >= 2048) {
+      stepBytes = 3;
+    } else if (code >= 128) {
+      stepBytes = 2;
+    }
+    if (bytes + stepBytes > maxBytes) {
+      return s.slice(0, i);
+    }
+    bytes = bytes + stepBytes;
+    i = i + stepChars;
+  }
+  return s;
+}
+
+function openProSetupPage(carId: string, onDone?: () => void): void {
   const tune = getCarTune(carId);
   const pro = ensureProSetup(tune);
   const spec = carSpec(carId);
@@ -5859,6 +6008,7 @@ function openProSetupPage(carId: string): void {
   const hasCustomSusp: boolean = tune.suspension >= 2;
   const isAwd: boolean = spec.ok && spec.value.drivetrain == "4WD";
   const modelIdx: int = pro.tyreModel == "magic" ? 2 : pro.tyreModel == "smooth" ? 1 : 0;
+  let reopening: boolean = false;
 
   const items: PageItem[] = [
     { kind: "heading", text: text("proHeadTyres") },
@@ -5934,22 +6084,28 @@ function openProSetupPage(carId: string): void {
       tune.proSetup = defaultProSetup();
       saveTunes();
       playSound("ok", 0.7);
+      reopening = true;
       if (proPageId != "") {
         closePage(proPageId);
         proPageId = "";
       }
-      openProSetupPage(carId);
+      openProSetupPage(carId, onDone);
     },
   });
 
   const sub: string = spec.ok ? `${spec.value.name} (${tune.tire})` : carId;
   const opened = openPage({
     title: text("proTitle"),
-    subtitle: sub.length > 60 ? sub.slice(0, 60) : sub,
+    subtitle: trimUtf8Bytes(sub, 64),
     background: "menu",
     help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proHelp"),
     car: { carId, colour: drivenColour(carId) },
     items,
+    onClose: (): void => {
+      if (!reopening && onDone != null) {
+        onDone();
+      }
+    },
   });
   if (opened.ok) {
     proPageId = opened.value;
@@ -5959,7 +6115,6 @@ function openProSetupPage(carId: string): void {
 // === src/tuning_page.ts ===
 // The Tuning Shop: the car turning on the left, its figures on the right, and below a field for each kind of part. The
 // fields open like the game's pull-down lists.
-
 
 
 
@@ -6150,7 +6305,7 @@ function fieldsOf(carId: string): Field[] {
         pick: (): void => {
           openField = -1;
           refreshTuning("f15");
-          openProSetupPage(carId);
+          openProSetupPage(carId, (): void => refreshTuning("f15"));
         },
       },
       {
@@ -6571,7 +6726,15 @@ function openActiveChampPage(): void {
 function openSettingsPage(): void {
   const s = careerState.settings;
   const stepsIndex: int = s.physicsSteps == 4 ? 2 : s.physicsSteps == 2 ? 1 : 0;
-  openPage({
+  let settingsPageId: string = "";
+  const syncPitHelp = (): void => {
+    if (settingsPageId != "") {
+      updatePage(settingsPageId, {
+        items: [{ id: "set_pit_btn", help: text(s.pitButton == s.nosButton ? "setPitBtnClash" : "setPitBtnHelp") }],
+      });
+    }
+  };
+  const opened = openPage({
     title: text("settingsTitle"),
     subtitle: "GT Beyond Career v0.4.0",
     background: "menu",
@@ -6634,6 +6797,7 @@ function openSettingsPage(): void {
         onChange: (ev): void => {
           s.pitButton = ev.index;
           saveCareer();
+          syncPitHelp();
         },
       },
       {
@@ -6657,6 +6821,7 @@ function openSettingsPage(): void {
         onChange: (ev): void => {
           s.nosButton = ev.index;
           saveCareer();
+          syncPitHelp();
         },
       },
       {
@@ -6682,6 +6847,9 @@ function openSettingsPage(): void {
       },
     ],
   });
+  if (opened.ok) {
+    settingsPageId = opened.value;
+  }
 }
 
 // === src/main.ts ===
@@ -6704,6 +6872,7 @@ function openSettingsPage(): void {
 
 
 let raceLive: boolean = false;
+let racePaused: boolean = false;
 
 export function main(): void {
   // Register our 4 dedicated Main Menu Tiles
@@ -6765,30 +6934,45 @@ export function main(): void {
 
   on("race_grid", (ev: RaceGridPayload): void => {
     raceLive = false;
+    racePaused = false;
     clearTelemetryHud();
     if (ev.replay) {
-      clearEndurance();
+      pauseEnduranceForReplay();
+      hideTuningHudForReplay();
       return;
     }
     leaveTrack(); // a race begun again
     applySceneForActiveRace();
-    prepareRaceTuning(modLaunchActive ? activeLaunchCarId : "");
+    prepareRaceTuning(modLaunchActive ? activeLaunchCarId : "", isEnduranceArmed());
     startEnduranceOnGrid();
   });
 
   on("race_go", (ev): void => {
     if (!ev.replay) {
       raceLive = true;
+      racePaused = false;
       enterTrack(modLaunchActive && activeLaunchCarId == "");
+      onRaceGoTuning();
+    }
+  });
+
+  on("race_pause", (ev: RacePausePayload): void => {
+    racePaused = ev.paused;
+  });
+
+  on("race_finish", (ev: RaceFinishPayload): void => {
+    if (!ev.replay && ev.car == 0) {
+      raceLive = false;
     }
   });
 
   on("lap", (ev: LapPayload): void => {
-    enduranceOnLap(ev.car, ev.replay);
+    enduranceOnLap(ev.car, ev.lap, ev.replay);
   });
 
   on("race_end", (ev: RaceEndPayload): void => {
     raceLive = false;
+    racePaused = false;
     leaveTrack();
     clearEndurance();
     clearTelemetryHud();
@@ -6801,7 +6985,7 @@ export function main(): void {
   });
 
   on("frame", (ev: FramePayload): void => {
-    if (ev.place == "race" && raceLive) {
+    if (ev.place == "race" && raceLive && !racePaused) {
       tickOdometer(ev.deltaMs);
       tickNitrousFrame(ev.deltaMs);
       const needEnd: boolean = isEnduranceNeeded();

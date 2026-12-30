@@ -126,7 +126,7 @@ function makeUsedListing(carId: string): UsedCarListing | nil {
     discountPct = 70;
   }
   let usedPrice: int = Math.round(sp.value.price.toFloat() * (100 - discountPct).toFloat() / 100.0);
-  usedPrice = (usedPrice / 50) * 50;
+  usedPrice = Math.floor(usedPrice.toFloat() / 50.0) * 50;
   if (usedPrice < 2500) {
     usedPrice = 2500;
   }
@@ -261,7 +261,7 @@ export function placeWantedRequest(preset: WantedPreset, useVoucher: boolean): s
   const carId = matches[pickIdx];
   const sp = carSpec(carId);
   const retail: int = sp.ok ? sp.value.price : 20000;
-  let usedPrice: int = (Math.round(retail.toFloat() * 0.55) / 50) * 50;
+  let usedPrice: int = Math.floor(Math.round(retail.toFloat() * 0.55).toFloat() / 50.0) * 50;
   if (usedPrice < 3000) {
     usedPrice = 3000;
   }

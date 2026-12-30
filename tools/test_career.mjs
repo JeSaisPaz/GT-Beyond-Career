@@ -71,14 +71,38 @@ function checkPage(page) {
   }
 }
 
+function mergeDeep(dst, src) {
+  for (const [key, value] of Object.entries(src)) {
+    if (value === undefined) continue;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      if (dst[key] === null || typeof dst[key] !== 'object' || Array.isArray(dst[key])) dst[key] = {};
+      mergeDeep(dst[key], value);
+    } else {
+      dst[key] = copy(value);
+    }
+  }
+}
+
 // A game with a garage of "model:colour" entries, at most `room` cars and two of a kind.
 function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100, current = '', language = '' } = {}) {
   const game = {
     garage: [...garage], save: copy(save), km, room, current, day: 5, money: 1e6, pages: [], notes: [], messages: [], handlers: {},
-    race: null, track: null, setups: [], physics: null, physicsCalls: [], hud: {}, coursesList: [], carSetupValue: null, telemetryValue: null,
-    heldButtons: new Set(), keys: new Set(), paint: 0, random: (from) => from,
+    race: null, track: null, setups: [], physics: null, appliedPhysics: null, physicsCalls: [], resetPhysicsCalls: 0, pushCalls: [],
+    hud: {}, inRace: false, hudReady: false, coursesList: [], carSetupValue: null, telemetryValue: null,
+    heldButtons: new Set(), keys: new Set(), throttle: 0, paint: 0, random: (from) => from,
     has: (id, colour) => game.garage.includes(`${id}:${colour}`),
-    fire: (name, payload = {}) => game.handlers[name]?.(payload),
+    fire: (name, payload = {}) => {
+      if (name === 'race_grid') {
+        game.inRace = true;
+        game.hudReady = false;
+      } else if (name === 'race_go') {
+        game.hudReady = true;
+      } else if (name === 'race_end') {
+        game.inRace = false;
+        game.hudReady = false;
+      }
+      return game.handlers[name]?.(payload);
+    },
     menu: () => game.fire('menu_open', { menuId: 'GTTopRoot' }),
     page: () => game.pages.at(-1),
     item: (id) => game.page().items.find((each) => each.id === id),
@@ -104,6 +128,43 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
       game.current = '';
       game.menu();
     },
+  };
+  const mergePhysics = (spec) => {
+    if (!spec) return;
+    if (!game.appliedPhysics) game.appliedPhysics = {};
+    for (const [key, value] of Object.entries(spec)) {
+      if (value === undefined) continue;
+      if (key === 'cars' && Array.isArray(value)) {
+        if (!game.appliedPhysics.cars) game.appliedPhysics.cars = [];
+        for (const carSpec of value) {
+          const idx = carSpec.car ?? 0;
+          let entry = game.appliedPhysics.cars.find((each) => (each.car ?? 0) === idx);
+          if (!entry) {
+            entry = { car: idx };
+            game.appliedPhysics.cars.push(entry);
+          }
+          mergeDeep(entry, carSpec);
+        }
+      } else {
+        game.appliedPhysics[key] = copy(value);
+      }
+    }
+    game.physics = game.appliedPhysics;
+  };
+  const isMockPaved = (courseId) => {
+    const found = game.coursesList.find((each) => each.courseId === courseId);
+    if (found) return found.surface === 'tarmac';
+    const low = String(courseId ?? '').toLowerCase();
+    return !['grandcanyon', 'tahiti_maze', 'nursnow', 'yosemite_dirt', 'smtsouth', 'icerace', '_dirt', '_snow'].some((tok) => low.includes(tok));
+  };
+  const acceptLaunch = (race) => {
+    const paved = isMockPaved(race.courseId);
+    const hasTyres = (setup) => setup != null && (setup.tyresFront != null || setup.tyresRear != null);
+    if (!paved && hasTyres(race.playerSetup)) return no('invalid_setup');
+    if (!paved && (race.opponents ?? []).some((opp) => hasTyres(opp.setup))) return no('invalid_setup');
+    game.race = race;
+    if (race.physics != null) mergePhysics(race.physics);
+    return ok();
   };
   const add = (id, colour = 0) => {
     if (game.garage.length >= game.room || game.garage.filter((each) => each === `${id}:${colour}`).length >= 2) return no('garage_full');
@@ -143,10 +204,18 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
         return ok();
       },
       setSetup: (id, colour, values) => { game.setups.push([id, colour, values]); return game.has(id, colour) ? ok() : no('car_not_in_garage'); } },
-    'gtts:gameplay': { car: () => (game.track ? ok({ carId: game.track, speedKmh: game.speed ?? 0 }) : no('not_in_race')), courses: () => ok(game.coursesList), race: () => ok({ phase: 'racing', timeMs: game.clock }),
-      launchRace: (race) => { game.race = race; return ok(); }, launchChallenge: (race) => { game.race = race; return ok(); } },
-    'gtts:hud': { show: (id, shapes) => { game.hud[id] = shapes; checkHudBudget(); return ok(); }, hide: (id) => { delete game.hud[id]; return ok(); }, message: (text) => { game.messages.push(text); return ok(); } },
-    'gtts:input': { held: (btn) => game.heldButtons.has(btn), key: (k) => game.keys.has(k), axis: () => 0, vibrate: () => ok() },
+    'gtts:gameplay': { car: () => (game.track ? ok({ carId: game.track, speedKmh: game.speed ?? 0 }) : no('not_in_race')), courses: () => ok(game.coursesList), race: () => ok({ phase: 'racing', timeMs: game.clock, laps: game.race?.laps ?? 0 }),
+      launchRace: acceptLaunch, launchChallenge: acceptLaunch },
+    'gtts:hud': {
+      show: (id, shapes) => { game.hud[id] = shapes; checkHudBudget(); return ok(); },
+      hide: (id) => { delete game.hud[id]; return ok(); },
+      message: (text) => {
+        if (game.inRace && !game.hudReady) return no('unavailable');
+        game.messages.push(text);
+        return ok();
+      },
+    },
+    'gtts:input': { held: (btn) => game.heldButtons.has(btn), key: (k) => game.keys.has(k), axis: (name) => (name === 'throttle' ? game.throttle : 0), vibrate: () => ok() },
     'gtts:save': { getObject: (key) => (game.save[key] ? ok(copy(game.save[key])) : no('not_found')), setObject: (key, value) => { game.save[key] = copy(value); return ok(); } },
     'gtts:ui': { openPage: (page) => { checkPage(page); page.id = 'page' + ++count; game.pages.push(page); return ok(page.id); }, closePage: close,
       updatePage: (id, changes) => {
@@ -165,10 +234,28 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
       }, registerMenuTile: () => ok() },
     'gtts:events': { on: (name, handler) => { game.handlers[name] = handler; } },
     'gtts:physics': {
-      push: () => ok(),
-      resetPhysics: () => ok(),
-      setPhysics: (spec) => { game.physics = spec; game.physicsCalls.push(copy(spec)); return ok(); },
-      carSetup: () => (game.carSetupValue ? ok(copy(game.carSetupValue)) : no('unavailable')),
+      push: (...args) => { game.pushCalls.push(args); return ok(); },
+      resetPhysics: () => { game.appliedPhysics = null; game.physics = null; game.resetPhysicsCalls += 1; return ok(); },
+      setPhysics: (spec) => { mergePhysics(spec); game.physicsCalls.push(copy(spec)); return ok(); },
+      carSetup: (carIndex = 0) => {
+        if (!game.carSetupValue) return no('unavailable');
+        const out = copy(game.carSetupValue);
+        const applied = game.appliedPhysics?.cars?.find((each) => (each.car ?? 0) === carIndex);
+        if (applied) {
+          for (const axle of ['front', 'rear']) {
+            if (out.tyres?.[axle]) {
+              const baseG = applied.tyres?.[axle]?.grip ?? out.tyres[axle].grip ?? 1.0;
+              out.tyres[axle].grip = baseG * (applied.grip ?? 1.0);
+            }
+            if (out.suspension?.[axle] && applied.suspension?.[axle]) {
+              for (const k of ['spring', 'rideHeight', 'antiRoll', 'dampingRatio', 'camber', 'toe', 'travelBump']) {
+                if (applied.suspension[axle][k] !== undefined) out.suspension[axle][k] = applied.suspension[axle][k];
+              }
+            }
+          }
+        }
+        return ok(out);
+      },
       telemetry: () => (game.telemetryValue ? ok(copy(game.telemetryValue)) : no('unavailable')),
     },
     'gtts:time': { formatCredits: (n) => `${n} Cr`, random: (from, to) => game.random(from, to), randomSeed: () => {} },
@@ -181,7 +268,7 @@ async function start(game) {
   let source = readFileSync(join(root, 'scripts/main.ts'), 'utf8').replace(/^import type .*$/gm, '')
     .replace(/^import \{([^}]*)\} from "(gtts:\w+)";$/gm, (all, names, mod) => names.split(',').map((name) => name.trim())
       .map((name) => `const ${name} = globalThis.game.gtts["${mod}"]?.${name} ?? (() => ({ ok: true, value: null }));`).join(' '));
-  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, openProSetupPage, composeCarPhysics, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, openMapPage, openSettingsPage, openActiveChampPage, getWeeklyBounties, placeWantedRequest, resolveRoundCourse, resetCourseCache, enduranceWearGrip, enduranceSnapshot, defaultProSetup, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
+  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, openProSetupPage, composeCarPhysics, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, openMapPage, openSettingsPage, openActiveChampPage, getWeeklyBounties, placeWantedRequest, resolveRoundCourse, resetCourseCache, isCoursePaved, enduranceWearGrip, enduranceSnapshot, telemOneDec, defaultProSetup, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
   const folder = mkdtempSync(join(tmpdir(), 'career-'));
   globalThis.game = game;
   try {
@@ -796,5 +883,266 @@ test('0.4.0 resolveRoundCourse supports custom .gttrack futureCourse and gates t
   assert.deepEqual(mod.resolveRoundCourse({ id: 'b', course: 'tsukuba_ps2', futureCourse: 'missing_track', laps: 3, timeOfDay: 'night' }), { courseId: 'tsukuba_ps2', timeOfDay: undefined });
   assert.deepEqual(mod.resolveRoundCourse({ id: 'c', course: 'tsukuba_ps2', futureCourse: 'mod_night_loop', laps: 3, timeOfDay: 'night' }), { courseId: 'mod_night_loop', timeOfDay: 'night' });
   assert.deepEqual(mod.resolveRoundCourse({ id: 'd', course: 'tsukuba_ps2', futureCourse: 'mod_night_loop', laps: 3, timeOfDay: 'noon' }), { courseId: 'mod_night_loop', timeOfDay: undefined });
+});
+
+test('0.4.0 pit stop restores stock power and fresh tyre grip while preserving stepsPerFrame', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  game.carSetupValue = { car: 0, tyres: { front: { grip: 1.0 }, rear: { grip: 1.0 } } };
+  game.telemetryValue = sampleTelemetry({ speed: 45, fuel: 40 });
+  const mod = await start(game);
+  mod.state().settings.physicsSteps = 2;
+  const ev = easy(mod, mod.findEventById('end_nurb24h'));
+  mod.launchSingleRound(ev, 0, failed);
+  game.track = 'integra_r_98';
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  const resetsAfterGrid = game.resetPhysicsCalls;
+  assert.equal(game.appliedPhysics.stepsPerFrame, 2);
+
+  for (let i = 0; i < 1600; i++) {
+    game.clock += 100;
+    game.fire('frame', { place: 'race', deltaMs: 100 });
+  }
+  assert.equal(mod.enduranceSnapshot().fuelL, 0);
+  assert.ok(game.appliedPhysics.cars[0].power < 0.35, `expected limp power, got ${game.appliedPhysics.cars[0].power}`);
+  assert.ok(game.appliedPhysics.cars[0].tyres.front.grip < 0.99, `expected worn front grip, got ${game.appliedPhysics.cars[0].tyres.front.grip}`);
+
+  game.heldButtons.add('triangle');
+  game.fire('frame', { place: 'race', deltaMs: 50 });
+  game.heldButtons.delete('triangle');
+  game.fire('lap', { car: 0, lap: 2, timeMs: 120000, best: false, valid: true, replay: false });
+  for (let i = 0; i < 120; i++) {
+    game.fire('frame', { place: 'race', deltaMs: 100 });
+    if (mod.enduranceSnapshot().pitPhase === 'racing') break;
+  }
+  assert.equal(mod.enduranceSnapshot().pitPhase, 'racing');
+  assert.equal(game.appliedPhysics.cars[0].power, 1.0, 'stock power must return to 1.0 after pit stop');
+  assert.ok(Math.abs(game.appliedPhysics.cars[0].tyres.front.grip - 1.0) < 0.06, 'front tyre grip must return to fresh baseline');
+  assert.ok(Math.abs(game.appliedPhysics.cars[0].tyres.rear.grip - 1.0) < 0.06, 'rear tyre grip must return to fresh baseline');
+  assert.equal(game.appliedPhysics.stepsPerFrame, 2, 'stepsPerFrame must stay intact mid-race');
+  assert.equal(game.resetPhysicsCalls, resetsAfterGrid, 'must not call resetPhysics mid-race');
+});
+
+test('0.4.0 first run avoids double grip and race restart does not compound springs, height, or wear', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  game.carSetupValue = {
+    car: 0,
+    tyres: { front: { grip: 1.0 }, rear: { grip: 1.0 } },
+    suspension: {
+      front: { spring: 20000, antiRoll: 10000, rideHeight: 0.12, travelBump: 0.05 },
+      rear: { spring: 18000, antiRoll: 9000, rideHeight: 0.12, travelBump: 0.05 },
+    },
+  };
+  game.telemetryValue = sampleTelemetry({ speed: 50, fuel: 60 });
+  const mod = await start(game);
+  const tune = mod.getCarTune('integra_r_98');
+  tune.suspension = 2;
+  const perf = mod.evaluateCarPerf('integra_r_98');
+  assert.ok(perf.gripMult > 1.05, 'suspension=2 should boost gripMult');
+
+  const ev = easy(mod, mod.findEventById('end_nurb24h'));
+  mod.launchSingleRound(ev, 0, failed);
+  game.track = 'integra_r_98';
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  const firstCar = copy(game.appliedPhysics.cars[0]);
+  assert.ok(Math.abs(firstCar.suspension.front.spring - 26000) < 1, `expected 26000 spring, got ${firstCar.suspension.front.spring}`);
+  assert.ok(Math.abs(firstCar.suspension.front.rideHeight - 0.10) < 0.001, `expected 0.10m rideHeight, got ${firstCar.suspension.front.rideHeight}`);
+
+  // Drive to wear tyres and trigger dynamic update, checking effective grip is NOT perf.gripMult^2.
+  for (let i = 0; i < 60; i++) {
+    game.fire('frame', { place: 'race', deltaMs: 100 });
+  }
+  const dynCar = game.appliedPhysics.cars[0];
+  assert.ok(dynCar.tyres.front.grip <= 1.01, `base tyre grip must not have perf.gripMult squared, got ${dynCar.tyres.front.grip}`);
+
+  // Pause -> Restart fires race_grid again without race_end.
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  const restartCar = game.appliedPhysics.cars[0];
+  assert.ok(Math.abs(restartCar.suspension.front.spring - firstCar.suspension.front.spring) < 1, 'spring must not compound on restart');
+  assert.ok(Math.abs(restartCar.suspension.front.rideHeight - firstCar.suspension.front.rideHeight) < 0.001, 'rideHeight must not compound on restart');
+  assert.ok(Math.abs(restartCar.suspension.front.antiRoll - firstCar.suspension.front.antiRoll) < 1, 'antiRoll must not compound on restart');
+  assert.equal(restartCar.tyres?.front?.grip, undefined, 'worn tyre grip must be cleared on restart');
+});
+
+test('0.4.0 dirt and snow events omit tyre setup fields while tarmac rally keeps them', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  const mod = await start(game);
+  const cases = [
+    ['ral_gravel', 0, false],
+    ['ral_snow', 2, false],
+    ['om_mitsu_evo', 3, false],
+    ['om_subaru', 2, false],
+    ['om_audi_quattro', 1, false],
+    ['ral_70s', 2, true],
+  ];
+  for (const [id, roundIdx, expectPaved] of cases) {
+    const ev = easy(mod, mod.findEventById(id));
+    mod.launchSingleRound(ev, roundIdx, failed);
+    if (expectPaved) {
+      assert.ok(game.race.playerSetup.tyresFront != null, `${id} Rd ${roundIdx + 1} should send player tyres`);
+      assert.ok(game.race.opponents.every((opp) => opp.setup?.tyresFront != null), `${id} Rd ${roundIdx + 1} should send opponent tyres`);
+    } else {
+      assert.equal(game.race.playerSetup.tyresFront, undefined, `${id} Rd ${roundIdx + 1} must omit player tyresFront`);
+      assert.equal(game.race.playerSetup.tyresRear, undefined, `${id} Rd ${roundIdx + 1} must omit player tyresRear`);
+      assert.ok(game.race.opponents.every((opp) => opp.setup === undefined), `${id} Rd ${roundIdx + 1} must omit opponent setup tyres`);
+    }
+  }
+});
+
+test('0.4.0 pause, post-finish cooldown, final-lap pit guard, and replay preserve endurance state cleanly', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  game.telemetryValue = sampleTelemetry({ speed: 45, fuel: 60 });
+  const mod = await start(game);
+  mod.getCarTune('integra_r_98').nos = true;
+  const ev = easy(mod, mod.findEventById('end_nurb24h'));
+  mod.launchSingleRound(ev, 0, failed);
+  game.track = 'integra_r_98';
+  game.speed = 120;
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  for (let i = 0; i < 20; i++) game.fire('frame', { place: 'race', deltaMs: 100 });
+  const beforePause = mod.enduranceSnapshot();
+
+  // Pause freezes endurance wear, fuel burn, pit button, and NOS push.
+  game.fire('race_pause', { paused: true });
+  game.heldButtons.add('triangle');
+  game.heldButtons.add('select');
+  game.throttle = 1.0;
+  const pushesBefore = game.pushCalls.length;
+  for (let i = 0; i < 30; i++) game.fire('frame', { place: 'race', deltaMs: 100 });
+  const duringPause = mod.enduranceSnapshot();
+  assert.equal(duringPause.fuelL, beforePause.fuelL, 'fuel must freeze while paused');
+  assert.deepEqual(duringPause.wear, beforePause.wear, 'wear must freeze while paused');
+  assert.equal(duringPause.pitPhase, 'racing', 'pit button ignored while paused');
+  assert.equal(game.pushCalls.length, pushesBefore, 'NOS push ignored while paused');
+  game.heldButtons.delete('triangle');
+  game.heldButtons.delete('select');
+  game.fire('race_pause', { paused: false });
+
+  // Request pit, then cross S/F on final lap (lap 6 of 6): servicing must NOT start.
+  game.heldButtons.add('triangle');
+  game.fire('frame', { place: 'race', deltaMs: 50 });
+  game.heldButtons.delete('triangle');
+  assert.equal(mod.enduranceSnapshot().pitPhase, 'requested');
+  game.fire('lap', { car: 0, lap: 6, timeMs: 360000, best: false, valid: true, replay: false });
+  assert.equal(mod.enduranceSnapshot().pitPhase, 'requested', 'final lap must not trigger pit servicing');
+
+  // Crossing finish line stops raceLive so cooldown lap does not drain fuel or fire NOS.
+  game.fire('race_finish', { car: 0, position: 1, timeMs: 360000, replay: false });
+  const atFinish = mod.enduranceSnapshot();
+  game.heldButtons.add('select');
+  for (let i = 0; i < 30; i++) game.fire('frame', { place: 'race', deltaMs: 100 });
+  assert.equal(mod.enduranceSnapshot().fuelL, atFinish.fuelL, 'cooldown lap must not burn fuel');
+  assert.equal(game.pushCalls.length, pushesBefore, 'cooldown lap must not fire NOS');
+  game.heldButtons.delete('select');
+
+  // Viewing a replay before restarting hides HUDs but keeps endurance armed for next race_grid.
+  game.fire('race_grid', { replay: true });
+  assert.equal(game.hud.gtbc_endurance, undefined, 'replay hides endurance HUD');
+  assert.equal(game.hud.gtbc_nos, undefined, 'replay hides NOS HUD');
+  assert.equal(mod.enduranceSnapshot().active, false);
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  assert.equal(mod.enduranceSnapshot().active, true, 'endurance must re-arm after replay -> restart');
+});
+
+test('0.4.0 replaySafeMsg defers to race_go and fires for Pro Setup, stepsPerFrame, and armed endurance', async () => {
+  const cases = [
+    ['magic', (mod) => { mod.getCarTune('integra_r_98').proSetup.tyreModel = 'magic'; }, 'beg_sunday'],
+    ['steps', (mod) => { mod.state().settings.physicsSteps = 2; }, 'beg_sunday'],
+    ['endurance', () => {}, 'end_nurb24h'],
+  ];
+  for (const [label, setup, eventId] of cases) {
+    const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+    const mod = await start(game);
+    mod.state().settings.replaySafeMode = true;
+    setup(mod);
+    mod.launchSingleRound(easy(mod, mod.findEventById(eventId)), 0, failed);
+    game.track = 'integra_r_98';
+    game.fire('race_grid', { replay: false });
+    assert.ok(!game.messages.some((m) => m.includes('replaySafeMsg')), `${label}: must not call message() on race_grid`);
+    game.fire('race_go', { replay: false });
+    assert.ok(game.messages.some((m) => m.includes('replaySafeMsg')), `${label}: must show replaySafeMsg on race_go`);
+  }
+});
+
+test('0.4.0 telemOneDec formats cleanly without float noise and smooth curves guard missing car curves', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  const mod = await start(game);
+  assert.equal(mod.telemOneDec(-1.24), '-1.2');
+  assert.equal(mod.telemOneDec(1.0), '1.0');
+  assert.equal(mod.telemOneDec(0.0), '0.0');
+  assert.equal(mod.telemOneDec(-0.01), '0.0');
+  assert.equal(mod.telemOneDec(Number.NaN), '0.0');
+
+  // Smooth curve guards: only emit curves exposed by base.tyres.*.road when road is present.
+  const tune = mod.getCarTune('integra_r_98');
+  tune.suspension = 2;
+  tune.proSetup.tyreModel = 'smooth';
+  tune.proSetup.frontDampingRatio = 0.1;
+  const perf = mod.evaluateCarPerf('integra_r_98');
+  assert.equal(perf.isStock, false, 'custom Pro Setup must mark car non-stock');
+  const partialBase = {
+    car: 0,
+    tyres: {
+      front: { grip: 1.0, road: { limit: [[0, 1], [1, 1]] } },
+      rear: { grip: 1.0, road: {} },
+    },
+    suspension: { front: { spring: 20000 } },
+  };
+  const out = mod.composeCarPhysics(perf, tune, partialBase, 1.0, 1.0, 1.0, false);
+  assert.ok(out.tyres.front.road.limit != null);
+  assert.equal(out.tyres.front.road.slipLat, undefined);
+  assert.equal(out.tyres.rear, undefined);
+  assert.equal(out.suspension.front.dampingRatio, 0.1);
+});
+
+test('0.4.0 Pro Setup refreshes Tuning Shop, truncates UTF-8 subtitle safely, and Settings clash updates live', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98', language: 'fr' });
+  const mod = await start(game);
+  mod.openTuningShopPage();
+  // Test UTF-8 byte-safe subtitle trimming with a car name < 60 UTF-16 chars but > 64 UTF-8 bytes.
+  const origSpec = game.gtts['gtts:cars'].carSpec;
+  game.gtts['gtts:cars'].carSpec = (carId) => {
+    const res = origSpec(carId);
+    return { ...res, value: { ...res.value, name: "Élan Spéciale Coupé Modèle Compétition Série Édition '09" } };
+  };
+  mod.openProSetupPage('integra_r_98', () => {});
+  assert.ok(Buffer.byteLength(game.page().subtitle) <= 64, 'UTF-8 subtitle must fit 64 bytes');
+  game.gtts['gtts:ui'].closePage();
+  game.gtts['gtts:cars'].carSpec = origSpec;
+
+  const findField = (key) => {
+    const draw = game.map().draw;
+    const labelIdx = draw.findIndex((s) => s.shape === 'text' && s.text === textsOf('fr')[key]);
+    return labelIdx >= 0 ? draw[labelIdx + 1]?.text : '';
+  };
+
+  // Scroll Tuning Shop rows down so f15 is in view, then open Pro Setup via f15.
+  for (const place of ['f3', 'f6', 'f9', 'f12', 'f15']) game.choose(place);
+  game.press('f15');
+  game.press('c0');
+  game.item('pro_tyre_model').onChange({ index: 2 });
+  game.gtts['gtts:ui'].closePage();
+  assert.equal(findField('field_pro'), textsOf('fr').tyreModelMagic, 'Tuning Shop f15 must refresh on Pro Setup close');
+  assert.equal(findField('field_all'), textsOf('fr').partsTuned, 'Tuning Shop f14 must refresh on Pro Setup close');
+
+  // Reset button keeps refresh callback wired when closed afterwards.
+  game.press('f15');
+  game.press('c0');
+  game.item('pro_reset').onPress();
+  game.gtts['gtts:ui'].closePage();
+  assert.equal(findField('field_pro'), textsOf('fr').partStock, 'Tuning Shop f15 must refresh after pro_reset + close');
+  assert.equal(findField('field_all'), textsOf('fr').partStock, 'Tuning Shop f14 must refresh after pro_reset + close');
+
+  // Settings clash help text updates live when buttons match or differ.
+  mod.openSettingsPage();
+  assert.equal(game.item('set_pit_btn').help, textsOf('fr').setPitBtnHelp);
+  game.item('set_pit_btn').onChange({ index: 0 });
+  assert.equal(game.item('set_pit_btn').help, textsOf('fr').setPitBtnClash);
+  game.item('set_nos_btn').onChange({ index: 2 });
+  assert.equal(game.item('set_pit_btn').help, textsOf('fr').setPitBtnHelp);
 });
 

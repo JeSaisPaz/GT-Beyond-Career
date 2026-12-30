@@ -10,10 +10,9 @@ import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants
 import { BLACK, INK, PALE, SOFT, block, helpLine, image, numberIn, plainCredits, words } from "./draw";
 import type { FreePage } from "./draw";
 import { chooseColour, colourName, drivenCar, drivenColour, getCarTune, ownedColours } from "./garage";
-import { hasCustomProSetup } from "./physics_setup";
 import { evaluateCarPerf } from "./pp";
 import { openProSetupPage } from "./pro_setup_page";
-import { careerState, defaultProSetup, ensureProSetup, saveTunes } from "./state";
+import { careerState, defaultProSetup, ensureProSetup, hasCustomProSetup, saveTunes } from "./state";
 import { buyOrTogglePart, partEquipped, partGains, partName, partOwned, performChassisRefresh, performOilChange, setPartEquipped, syncNativeGarageSetup } from "./tuning";
 import type { CarTuneState, TuningPartDef } from "./types";
 
@@ -193,7 +192,7 @@ function fieldsOf(carId: string): Field[] {
         pick: (): void => {
           openField = -1;
           refreshTuning("f15");
-          openProSetupPage(carId);
+          openProSetupPage(carId, (): void => refreshTuning("f15"));
         },
       },
       {

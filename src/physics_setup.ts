@@ -12,7 +12,7 @@ import type {
   TyreNumbers,
 } from "gtts:physics";
 import type { CarPerfSummary } from "./pp";
-import type { CarTuneState, ProSetupState, TireGrade } from "./types";
+import type { CarTuneState, TireGrade } from "./types";
 
 function clampPhys(v: float, lo: float, hi: float): float {
   if (v != v) {
@@ -32,31 +32,6 @@ function finiteOr(v: float | nil, fallback: float): float {
     return fallback;
   }
   return v;
-}
-
-export function hasCustomProSetup(pro?: ProSetupState): boolean {
-  if (pro == null) {
-    return false;
-  }
-  if (pro.tyreModel != "game") {
-    return true;
-  }
-  return (
-    Math.abs(pro.frontSpringMult - 1.0) > 0.01 ||
-    Math.abs(pro.rearSpringMult - 1.0) > 0.01 ||
-    pro.frontDampingRatio > 0.05 ||
-    pro.rearDampingRatio > 0.05 ||
-    Math.abs(pro.frontRideHeightMm) > 0.5 ||
-    Math.abs(pro.rearRideHeightMm) > 0.5 ||
-    pro.frontCamber < -0.05 ||
-    pro.rearCamber < -0.05 ||
-    Math.abs(pro.frontToe) > 0.02 ||
-    Math.abs(pro.rearToe) > 0.02 ||
-    pro.lsdPreload > 0.5 ||
-    pro.lsdAccel > 0.5 ||
-    pro.lsdDecel > 0.5 ||
-    pro.centreTorqueSplit >= 5.0
-  );
 }
 
 // Pacejka Magic Formula preset scaled by equipped tire compound (strictly inside GTTS 1.8.0 bounds).
@@ -191,7 +166,7 @@ function buildAxleSuspension(
   }
   // Never emit damperBump/Rebound together with dampingRatio; only dampingRatio is sent here.
   if (level >= 2 && dampingRatio > 0.05) {
-    dampVal = clampPhys(finiteOr(dampingRatio, 0.7), 0.2, 3.0);
+    dampVal = clampPhys(finiteOr(dampingRatio, 0.7), 0.1, 3.0);
     hasAny = true;
   }
   if (baseAxle.rideHeight != null) {
@@ -239,14 +214,35 @@ function buildAxleSuspension(
   return out;
 }
 
+function buildSmoothRoadFor(baseTyre: TyreNumbers | nil): GroundCurves | nil {
+  const full = buildSmoothRoadCurves();
+  if (baseTyre == null || baseTyre.road == null) {
+    return full;
+  }
+  let anyCurve: boolean = false;
+  const out: GroundCurves = {};
+  if (baseTyre.road.limit != null) {
+    out.limit = full.limit;
+    anyCurve = true;
+  }
+  if (baseTyre.road.slipLat != null) {
+    out.slipLat = full.slipLat;
+    anyCurve = true;
+  }
+  return anyCurve ? out : null;
+}
+
 function buildAxleTyre(
   baseTyre: TyreNumbers | nil,
   tireGrade: TireGrade,
   mode: string,
-  gripScale: float
+  gripScale: float,
+  forceGrip: boolean
 ): TyreNumbers | nil {
-  const scaleOk: boolean = Math.abs(gripScale - 1.0) > 0.003;
-  if (!scaleOk && mode == "game") {
+  const scaleOk: boolean = forceGrip || Math.abs(gripScale - 1.0) > 0.003;
+  const smoothRoad: GroundCurves | nil = mode == "smooth" ? buildSmoothRoadFor(baseTyre) : null;
+  const hasModel: boolean = mode == "magic";
+  if (!scaleOk && smoothRoad == null && !hasModel) {
     return null;
   }
   const out: TyreNumbers = {};
@@ -254,9 +250,9 @@ function buildAxleTyre(
     const baseGrip: float = baseTyre != null && baseTyre.grip != null ? finiteOr(baseTyre.grip, 1.0) : 1.0;
     out.grip = clampPhys(baseGrip * clampPhys(finiteOr(gripScale, 1.0), 0.1, 10.0), 0.05, 10.0);
   }
-  if (mode == "smooth") {
-    out.road = buildSmoothRoadCurves();
-  } else if (mode == "magic") {
+  if (smoothRoad != null) {
+    out.road = smoothRoad;
+  } else if (hasModel) {
     out.model = buildMagicTyreModel(tireGrade);
   }
   return out;
@@ -272,13 +268,15 @@ function buildLsdNumbers(preload: float, accelPct: float, decelPct: float): Diff
 
 // Composes tuning factors, real mechanical suspension/differential/tyre settings, and dynamic endurance modifiers.
 // Returns null when nothing differs from stock so callers can skip setPhysics().
+// Set forceDynamicFields when updating live endurance modifiers so omitted fields never stay stuck at prior values.
 export function composeCarPhysics(
   perf: CarPerfSummary,
   tune: CarTuneState,
   base: CarPhysics | nil,
   dynPowerScale: float,
   dynFrontGrip: float,
-  dynRearGrip: float
+  dynRearGrip: float,
+  forceDynamicFields: boolean = false
 ): CarPhysics | nil {
   const pro = tune.proSetup;
   const tyreMode: string = pro != null ? pro.tyreModel : "game";
@@ -294,9 +292,9 @@ export function composeCarPhysics(
   const brakeMult: float = clampPhys(perf.brakeMult, 0.7, 2.5);
   const downforceMult: float = clampPhys(perf.downforceMult, 0.7, 3.0);
 
-  const hasPower: boolean = Math.abs(powerMult - 1.0) > 0.005;
+  const hasPower: boolean = forceDynamicFields || Math.abs(powerMult - 1.0) > 0.005;
   const hasWeight: boolean = Math.abs(weightMult - 1.0) > 0.005;
-  const hasGrip: boolean = Math.abs(gripMult - 1.0) > 0.005;
+  const hasGrip: boolean = (forceDynamicFields && base == null) || Math.abs(gripMult - 1.0) > 0.005;
   const hasBrakes: boolean = Math.abs(brakeMult - 1.0) > 0.005;
   const hasDownforce: boolean = Math.abs(downforceMult - 1.0) > 0.005;
 
@@ -305,8 +303,8 @@ export function composeCarPhysics(
   let diffOut: Differentials | nil = null;
 
   if (base != null) {
-    const tf = buildAxleTyre(base.tyres?.front, tune.tire, tyreMode, fGrip);
-    const tr = buildAxleTyre(base.tyres?.rear, tune.tire, tyreMode, rGrip);
+    const tf = buildAxleTyre(base.tyres?.front, tune.tire, tyreMode, fGrip, forceDynamicFields);
+    const tr = buildAxleTyre(base.tyres?.rear, tune.tire, tyreMode, rGrip, forceDynamicFields);
     if (tf != null || tr != null) {
       tyresOut = {};
       if (tf != null) {
