@@ -45,11 +45,35 @@ export interface EntryRules {
   readonly nameContains?: string[];
 }
 
+export type TyreModelMode = "game" | "smooth" | "magic";
+
+export interface ProSetupState {
+  tyreModel: TyreModelMode;
+  frontSpringMult: float;
+  rearSpringMult: float;
+  frontDampingRatio: float;
+  rearDampingRatio: float;
+  frontRideHeightMm: float;
+  rearRideHeightMm: float;
+  frontCamber: float;
+  rearCamber: float;
+  frontToe: float;
+  rearToe: float;
+  lsdPreload: float;
+  lsdAccel: float;
+  lsdDecel: float;
+  centreTorqueSplit: float;
+}
+
 export interface RoundDef {
   readonly id: string;
   readonly course: string;
   readonly laps: int;
   readonly futureCourse?: string;
+  readonly timeOfDay?: string;
+  readonly endurance?: boolean;
+  readonly wearRate?: float;
+  readonly fuelRate?: float;
   readonly mood?: SceneMood;
   readonly aiSkill?: int;
   readonly startType?: "grid" | "rolling" | "delayed";
@@ -106,6 +130,7 @@ export interface CarTuneState {
   rideHeight: int;
   downforceAdd: int;
   traction: int;
+  proSetup?: ProSetupState; // since 0.4.0
 }
 
 export interface UsedCarListing {
@@ -148,6 +173,11 @@ export interface CareerSettings {
   nosButton: int; // 0 = select, 1 = triangle, 2 = l, 3 = r
   enableAtmosphere: boolean;
   showNosHud: boolean;
+  replaySafeMode: boolean;     // since 0.4.0: skips setPhysics/push so replays stay saveable
+  physicsSteps: int;           // since 0.4.0: 1, 2, or 4 stepsPerFrame
+  showTelemetryHud: boolean;   // since 0.4.0
+  enableEnduranceSim: boolean; // since 0.4.0
+  pitButton: int;              // since 0.4.0: 0 = select, 1 = triangle, 2 = l, 3 = r
 }
 
 // A prize roulette that is won and not yet spun to its end. `win` is drawn when it is won.

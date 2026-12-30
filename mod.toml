@@ -1,6 +1,6 @@
 id = "gt-beyond-career"
 name = "GT Beyond Career"
-version = "0.3.0"
+version = "0.4.0"
 author = "JeSaisPaz"
 description = """
 A new career with 149 events in the style of GT3 to GT6.
@@ -8,11 +8,12 @@ A new career with 149 events in the style of GT3 to GT6.
 - GT Mode: a map of the world with 13 halls. Each hall shows its events as cards, with a gold, silver or bronze trophy for your best result.
 - Drive a cup as a whole championship or one round at a time. Win prize cars, some of them by roulette.
 - Used Cars: 28 cars that change every day, and orders for the kind of car you need.
-- Tuning Shop: parts that change how the car drives, performance points, oil changes and nitrous.
+- Tuning Shop: parts, Pro Setup (springs, dampers, camber, toe, differentials, Pacejka Magic Formula tyres), oil changes and nitrous.
+- Endurance sim: tyre wear, virtual fuel, and manual S/F pit stops; toggleable telemetry HUD and replay-safe stock physics mode.
 - Optional licences that pay a bonus, two new bounties every week, and races at sunset, at night and in fog.
 
-A career begun with version 0.1.0 goes on.
+A career begun with version 0.1.0, 0.2.0 or 0.3.0 goes on.
 
 Licence: MITNC-1.0 (LICENSE.txt)"""
 game = "UCES01245@2.00"
-api = "^1.4"
+api = "^1.8"

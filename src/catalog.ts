@@ -19,6 +19,10 @@ function rId(id: string, course: string, laps: int, mood?: SceneMood, aiSkill?: 
   return { id, course, laps, mood, aiSkill };
 }
 
+function rEnd(course: string, laps: int, mood: SceneMood, wearRate: float, fuelRate: float): RoundDef {
+  return { id: `${course}_${laps}`, course, laps, mood, endurance: true, wearRate, fuelRate };
+}
+
 function makeEvent(
   num: int,
   id: string,
@@ -263,29 +267,29 @@ export function getAllStaticEvents(): EventDef[] {
   // 5. ENDURANCE HALL (12 Events - Scaled v1 + Scene Atmosphere)
   // =========================================================================
   e.push(makeEvent(48, "end_gv300", "Grand Valley 300km", "GT3-5", "endurance", "super",
-    { maxPP: 620, maxTire: "R1" }, 150000, 0, "fixed", [r("grandvalley_ps2", 20, "sunset")], "sauber_mercedes_c9_89", undefined, undefined, "endurance"));
+    { maxPP: 620, maxTire: "R1" }, 150000, 0, "fixed", [rEnd("grandvalley_ps2", 20, "sunset", 1.25, 1.15)], "sauber_mercedes_c9_89", undefined, undefined, "endurance"));
   e.push(makeEvent(49, "end_laguna200", "Laguna Seca 200 Miles", "GT3-5", "endurance", "super",
-    { maxPP: 600, maxTire: "S3", roadOnly: true }, 160000, 0, "fixed", [r("laguna_ps2", 25, "sunset")], "gt40_race_69", undefined, undefined, "endurance"));
+    { maxPP: 600, maxTire: "S3", roadOnly: true }, 160000, 0, "fixed", [rEnd("laguna_ps2", 25, "sunset", 1.25, 1.15)], "gt40_race_69", undefined, undefined, "endurance"));
   e.push(makeEvent(50, "end_roadster", "Roadster Endurance (Tsukuba)", "GT3-5", "endurance", "super",
-    { maxPP: 430, maxTire: "S1", nameContains: ["mx-5", "roadster", "miata"] }, 120000, 0, "fixed", [r("tsukuba_ps2", 25, "overcast")], "rx7_lm_race_00", undefined, undefined, "endurance"));
+    { maxPP: 430, maxTire: "S1", nameContains: ["mx-5", "roadster", "miata"] }, 120000, 0, "fixed", [rEnd("tsukuba_ps2", 25, "overcast", 1.25, 1.15)], "rx7_lm_race_00", undefined, undefined, "endurance"));
   e.push(makeEvent(51, "end_tokyo300", "Tokyo R246 300km", "GT3-4", "endurance", "super",
-    { maxPP: 640, maxTire: "R1" }, 175000, 0, "fixed", [r("akasaka_ps2", 20, "twilight")], "fto_lm_race_00", undefined, undefined, "endurance"));
+    { maxPP: 640, maxTire: "R1" }, 175000, 0, "fixed", [rEnd("akasaka_ps2", 20, "twilight", 1.25, 1.15)], "fto_lm_race_00", undefined, undefined, "endurance"));
   e.push(makeEvent(52, "end_speedway150", "Super Speedway 150 Miles", "GT3-4", "endurance", "super",
-    { maxPP: 720, maxTire: "R2" }, 180000, 0, "fixed", [r("oval_ps2", 35, "sunset")], "nsx_r_02", undefined, undefined, "endurance"));
+    { maxPP: 720, maxTire: "R2" }, 180000, 0, "fixed", [rEnd("oval_ps2", 35, "sunset", 1.15, 1.05)], "nsx_r_02", undefined, undefined, "endurance"));
   e.push(makeEvent(53, "end_elcap200", "El Capitan 200 Miles", "GT4", "endurance", "super",
-    { maxPP: 610, maxTire: "S3", roadOnly: true }, 200000, 0, "fixed", [r("yosemite_ps2", 22, "sunset")], "minolta_toyota_88cv_89", undefined, undefined, "endurance"));
+    { maxPP: 610, maxTire: "S3", roadOnly: true }, 200000, 0, "fixed", [rEnd("yosemite_ps2", 22, "sunset", 1.25, 1.15)], "minolta_toyota_88cv_89", undefined, undefined, "endurance"));
   e.push(makeEvent(54, "end_ny200", "New York 200 Miles", "GT4", "endurance", "super",
-    { maxPP: 590, maxTire: "S3", roadOnly: true }, 185000, 0, "fixed", [r("newyork_ps2", 22, "twilight")], "charger_superbee_426_hemi_71", undefined, undefined, "endurance"));
+    { maxPP: 590, maxTire: "S3", roadOnly: true }, 185000, 0, "fixed", [rEnd("newyork_ps2", 22, "twilight", 1.25, 1.15)], "charger_superbee_426_hemi_71", undefined, undefined, "endurance"));
   e.push(makeEvent(55, "end_infineon", "Infineon World Sports Car", "GT4", "endurance", "super",
-    { maxPP: 750, maxTire: "R3" }, 220000, 0, "fixed", [r("infineon_ps2", 22, "sunset")], "ford_gt_concept_gulf_02", undefined, undefined, "endurance"));
+    { maxPP: 750, maxTire: "R3" }, 220000, 0, "fixed", [rEnd("infineon_ps2", 22, "sunset", 1.25, 1.15)], "ford_gt_concept_gulf_02", undefined, undefined, "endurance"));
   e.push(makeEvent(56, "end_suzuka1000", "Suzuka 1000km", "GT4-5", "endurance", "super",
-    { maxPP: 650, maxTire: "R1" }, 240000, 0, "fixed", [r("suzuka_ps2", 20, "twilight")], "storm_v12_race_99", undefined, undefined, "endurance"));
+    { maxPP: 650, maxTire: "R1" }, 240000, 0, "fixed", [rEnd("suzuka_ps2", 20, "twilight", 1.25, 1.15)], "storm_v12_race_99", undefined, undefined, "endurance"));
   e.push(makeEvent(57, "end_motegi8h", "Motegi 8 Hours Endurance", "GT4", "endurance", "super",
-    { maxPP: 620, maxTire: "R1" }, 210000, 0, "fixed", [r("motegi_ps2", 22, "sunset")], "nsx_r_01", undefined, undefined, "endurance"));
+    { maxPP: 620, maxTire: "R1" }, 210000, 0, "fixed", [rEnd("motegi_ps2", 22, "sunset", 1.25, 1.15)], "nsx_r_01", undefined, undefined, "endurance"));
   e.push(makeEvent(58, "end_nurb24h", "Nurburgring 24 Hours", "GT4-6", "endurance", "super",
-    { maxPP: 700, maxTire: "R2" }, 400000, 0, "fixed", [r("nurburgring_ps2", 6, "night")], "formula_gran_turismo_04", undefined, undefined, "endurance"));
+    { maxPP: 700, maxTire: "R2" }, 400000, 0, "fixed", [rEnd("nurburgring_ps2", 6, "night", 2.2, 2.0)], "formula_gran_turismo_04", undefined, undefined, "endurance"));
   e.push(makeEvent(59, "end_lemans24h", "24 Hours of Le Mans", "GT4-6", "endurance", "super",
-    { maxPP: 800, maxTire: "R3" }, 500000, 0, "roulette", [r("sarthe_ps2", 10, "night")], undefined,
+    { maxPP: 800, maxTire: "R3" }, 500000, 0, "roulette", [rEnd("sarthe_ps2", 10, "night", 1.8, 1.7)], undefined,
     ["r8_race_01", "exp_speed8_03", "pescarolo_c60_05", "gt_one_race_exxon_99"], undefined, "endurance"));
 
   // =========================================================================

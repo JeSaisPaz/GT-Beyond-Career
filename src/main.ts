@@ -1,9 +1,13 @@
 // Main entry point for GT Beyond Career.
 import { on } from "gtts:events";
-import type { FramePayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
+import type { FramePayload, LapPayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
+import { telemetry } from "gtts:physics";
+import type { CarTelemetry } from "gtts:physics";
 import { formatCredits } from "gtts:time";
 import { notify, registerMenuTile, text } from "gtts:ui";
 import { FRESH_START_CREDITS } from "./constants";
+import { clearEndurance, enduranceOnLap, isEnduranceNeeded, startEnduranceOnGrid, tickEnduranceFrame } from "./endurance";
+import { enterTrack, garageChanged, handOverOwedCars, leaveTrack, rememberCar, tickOdometer, upgradeSave } from "./garage";
 import { checkAndAwardLicenceBonuses } from "./licences";
 import {
   activeLaunchCarId,
@@ -13,8 +17,8 @@ import {
   handleVanillaRaceNerf,
   modLaunchActive,
 } from "./runner";
-import { enterTrack, garageChanged, handOverOwedCars, leaveTrack, rememberCar, tickOdometer, upgradeSave } from "./garage";
-import { bootstrapFreshStartIfNeeded, consumePendingTicker, loadAllState, setPendingTicker } from "./state";
+import { bootstrapFreshStartIfNeeded, careerState, consumePendingTicker, loadAllState, setPendingTicker } from "./state";
+import { clearTelemetryHud, tickTelemetryHud } from "./telemetry_hud";
 import { clearRaceTuning, prepareRaceTuning, tickNitrousFrame } from "./tuning";
 import { openProfilePage } from "./profile_page";
 import { openTuningShopPage } from "./tuning_page";
@@ -84,12 +88,15 @@ export function main(): void {
 
   on("race_grid", (ev: RaceGridPayload): void => {
     raceLive = false;
+    clearTelemetryHud();
     if (ev.replay) {
+      clearEndurance();
       return;
     }
     leaveTrack(); // a race begun again
     applySceneForActiveRace();
     prepareRaceTuning(modLaunchActive ? activeLaunchCarId : "");
+    startEnduranceOnGrid();
   });
 
   on("race_go", (ev): void => {
@@ -99,9 +106,15 @@ export function main(): void {
     }
   });
 
+  on("lap", (ev: LapPayload): void => {
+    enduranceOnLap(ev.car, ev.replay);
+  });
+
   on("race_end", (ev: RaceEndPayload): void => {
     raceLive = false;
     leaveTrack();
+    clearEndurance();
+    clearTelemetryHud();
     clearRaceTuning();
     clearSceneAfterRace();
     if (!ev.owner && ev.finished && ev.prize > 0) {
@@ -114,6 +127,21 @@ export function main(): void {
     if (ev.place == "race" && raceLive) {
       tickOdometer(ev.deltaMs);
       tickNitrousFrame(ev.deltaMs);
+      const needEnd: boolean = isEnduranceNeeded();
+      const needTel: boolean = careerState.settings.showTelemetryHud;
+      if (needEnd || needTel) {
+        const res = telemetry(0);
+        const tel: CarTelemetry | nil = res.ok ? res.value : null;
+        if (needEnd) {
+          tickEnduranceFrame(ev.deltaMs, tel);
+        }
+        if (needTel) {
+          tickTelemetryHud(ev.deltaMs, tel);
+        }
+      }
+    } else if (ev.place == "replay" && careerState.settings.showTelemetryHud) {
+      const res = telemetry(0);
+      tickTelemetryHud(ev.deltaMs, res.ok ? res.value : null);
     }
   });
 }

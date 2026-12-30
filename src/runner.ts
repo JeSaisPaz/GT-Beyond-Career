@@ -3,7 +3,7 @@ import { addCredits } from "gtts:career";
 import { carSpec, cars, colours, selectCar } from "gtts:cars";
 import type { CarSpec } from "gtts:cars";
 import { courses, launchChallenge, launchRace } from "gtts:gameplay";
-import type { OpponentSpec, RaceResult } from "gtts:gameplay";
+import type { CourseInfo, OpponentSpec, RaceResult } from "gtts:gameplay";
 import { resetScene, setScene } from "gtts:scene";
 import { playSound } from "gtts:sound";
 import { formatCredits, random } from "gtts:time";
@@ -11,6 +11,7 @@ import { ask, closePage, notify, openPage, text, updatePage } from "gtts:ui";
 import type { PageFrame } from "gtts:ui";
 import { findEventById } from "./catalog";
 import { SCENE_MOODS, VANILLA_NERF_KEEP_PCT } from "./constants";
+import { armEnduranceForRace, clearEndurance } from "./endurance";
 import { awardCar, drivenCar, drivenColour } from "./garage";
 import { checkAndAwardLicenceBonuses, getLicencePayoutBonusPct } from "./licences";
 import { checkCarEligibility, computeStockPP, isMaker } from "./pp";
@@ -28,14 +29,48 @@ import type { EntryRules, EventDef, RoundDef, SceneMood, WonRoulette } from "./t
 
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
 const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
+let courseCache: CourseInfo[] | nil = null;
+
+function allCourses(): CourseInfo[] {
+  if (courseCache == null) {
+    const res = courses();
+    courseCache = res.ok ? res.value : [];
+  }
+  return courseCache;
+}
+
+export function resetCourseCache(): void {
+  courseCache = null;
+}
+
+// Resolves optional custom .gttrack (futureCourse) and timeOfDay against loaded courses().
+export function resolveRoundCourse(round: RoundDef): { courseId: string; timeOfDay?: string } {
+  const list = allCourses();
+  let chosen: CourseInfo | nil = null;
+  if (round.futureCourse != null && round.futureCourse != "") {
+    chosen = list.find((each) => each.courseId == round.futureCourse) ?? null;
+  }
+  const courseId: string = chosen != null ? chosen.courseId : round.course;
+  if (chosen == null) {
+    chosen = list.find((each) => each.courseId == courseId) ?? null;
+  }
+  let timeOfDay: string | undefined = undefined;
+  if (round.timeOfDay != null && round.timeOfDay != "" && chosen != null && chosen.timesOfDay != null) {
+    const match = chosen.timesOfDay.find((t) => t.id == round.timeOfDay);
+    if (match != null) {
+      timeOfDay = match.id;
+    }
+  }
+  return { courseId, timeOfDay };
+}
 
 export function courseName(round: RoundDef): string {
-  if (courseNames[round.course] == null) {
-    const all = courses();
-    const course = all.ok ? all.value.find((each) => each.courseId == round.course) : null;
-    courseNames[round.course] = course == null ? round.course : course.reverse ? text("courseReverse", [course.name]) : course.name;
+  const resolved = resolveRoundCourse(round);
+  if (courseNames[resolved.courseId] == null) {
+    const course = allCourses().find((each) => each.courseId == resolved.courseId) ?? null;
+    courseNames[resolved.courseId] = course == null ? resolved.courseId : course.reverse ? text("courseReverse", [course.name]) : course.name;
   }
-  return courseNames[round.course];
+  return courseNames[resolved.courseId];
 }
 
 export function lapsText(round: RoundDef): string {
@@ -282,13 +317,16 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
   modLaunchActive = true;
 
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
+  const resolved = resolveRoundCourse(round);
   const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(playerCar);
+  armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : playerCar);
 
   // Challenge-based Special Events & Bounties (Time Attack / Speed Trial)
   if (round.goalKind != null && round.goalValue != null) {
     const res = launchChallenge({
-      courseId: round.course,
+      courseId: resolved.courseId,
+      timeOfDay: resolved.timeOfDay,
       carId: isLoaner ? ev.loanerCar : undefined,
       goal: { kind: round.goalKind, value: round.goalValue },
       laps: round.laps,
@@ -299,6 +337,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
     });
     if (!res.ok) {
       modLaunchActive = false;
+      clearEndurance();
       onError(res.message);
       return;
     }
@@ -311,7 +350,8 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
   const opponents = buildOpponentsForEvent(ev, round);
   const prizes = scaledPrizes(ev.basePrize);
   const res = launchRace({
-    courseId: round.course,
+    courseId: resolved.courseId,
+    timeOfDay: resolved.timeOfDay,
     laps: round.laps,
     opponents,
     prizes,
@@ -324,6 +364,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
   });
   if (!res.ok) {
     modLaunchActive = false;
+    clearEndurance();
     onError(res.message);
     return;
   }
@@ -333,6 +374,7 @@ export function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: 
 
 function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, manualPayout: boolean): void {
   modLaunchActive = false;
+  clearEndurance();
   clearRaceTuning();
   clearSceneAfterRace();
 
@@ -461,11 +503,14 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
 
   const opponents = buildOpponentsForEvent(ev, round, activeChamp.aiCars);
   const prizes = scaledPrizes(ev.basePrize);
+  const resolved = resolveRoundCourse(round);
   const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(activeChamp.carId);
+  armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : activeChamp.carId);
 
   const res = launchRace({
-    courseId: round.course,
+    courseId: resolved.courseId,
+    timeOfDay: resolved.timeOfDay,
     laps: round.laps,
     opponents,
     prizes,
@@ -478,6 +523,7 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
   });
   if (!res.ok) {
     modLaunchActive = false;
+    clearEndurance();
     onError(res.message);
     return;
   }
@@ -487,6 +533,7 @@ export function launchNextChampionshipRound(onError: (msg: string) => void): voi
 
 function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: RaceResult): void {
   modLaunchActive = false;
+  clearEndurance();
   clearRaceTuning();
   clearSceneAfterRace();
 

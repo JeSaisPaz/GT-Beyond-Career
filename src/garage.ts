@@ -5,7 +5,7 @@ import { carSpec, colours, currentCar, giveCar, selectCar, setup } from "gtts:ca
 import type { CarsResult, CarView } from "gtts:cars";
 import { car, race } from "gtts:gameplay";
 import { findEventById } from "./catalog";
-import { careerState, defaultTuneForCar, saveCareer, saveTunes, setTuneStore, tuneStore } from "./state";
+import { careerState, copyProSetup, defaultTuneForCar, ensureCareerSettings, saveCareer, saveTunes, setTuneStore, tuneStore } from "./state";
 import type { CarTuneState } from "./types";
 
 // ---- which car
@@ -132,6 +132,7 @@ function copyOfTune(from: CarTuneState, km: float): CarTuneState {
     rideHeight: from.rideHeight,
     downforceAdd: from.downforceAdd,
     traction: from.traction,
+    proSetup: copyProSetup(from.proSetup),
   };
 }
 
@@ -289,7 +290,8 @@ function findLostPrizes(): string[] {
 
 // Brings a save of 0.1.0 or 0.2.0 up to date, once its parts are read.
 export function upgradeSave(): void {
-  const old: boolean = careerState.owedCars == null || careerState.roulettes == null || careerState.colourDriven == null;
+  const settingsChanged: boolean = ensureCareerSettings(careerState);
+  const old: boolean = careerState.owedCars == null || careerState.roulettes == null || careerState.colourDriven == null || settingsChanged;
   garageChanged();
   if (careerState.colourDriven == null) {
     careerState.colourDriven = {};

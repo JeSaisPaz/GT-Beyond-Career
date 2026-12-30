@@ -10,8 +10,10 @@ import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants
 import { BLACK, INK, PALE, SOFT, block, helpLine, image, numberIn, plainCredits, words } from "./draw";
 import type { FreePage } from "./draw";
 import { chooseColour, colourName, drivenCar, drivenColour, getCarTune, ownedColours } from "./garage";
+import { hasCustomProSetup } from "./physics_setup";
 import { evaluateCarPerf } from "./pp";
-import { careerState, saveTunes } from "./state";
+import { openProSetupPage } from "./pro_setup_page";
+import { careerState, defaultProSetup, ensureProSetup, saveTunes } from "./state";
 import { buyOrTogglePart, partEquipped, partGains, partName, partOwned, performChassisRefresh, performOilChange, setPartEquipped, syncNativeGarageSetup } from "./tuning";
 import type { CarTuneState, TuningPartDef } from "./types";
 
@@ -164,11 +166,47 @@ function fieldsOf(carId: string): Field[] {
             setPartEquipped(tune, part, false);
           }
         }
+        tune.proSetup = defaultProSetup();
         saveTunes();
         playSound("ok", 0.7);
         afterWork("");
       },
     }],
+  });
+  const pro = ensureProSetup(tune);
+  const proValue: string =
+    pro.tyreModel == "magic"
+      ? text("tyreModelMagic")
+      : pro.tyreModel == "smooth"
+        ? text("tyreModelSmooth")
+        : hasCustomProSetup(pro)
+          ? text("partsTuned")
+          : text("partStock");
+  out.push({
+    label: text("field_pro"),
+    value: proValue,
+    help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proFieldHelp"),
+    choices: [
+      {
+        label: text("proOpen"),
+        help: text("proFieldHelp"),
+        pick: (): void => {
+          openField = -1;
+          refreshTuning("f15");
+          openProSetupPage(carId);
+        },
+      },
+      {
+        label: text("proReset"),
+        help: text("proResetHelp"),
+        pick: (): void => {
+          tune.proSetup = defaultProSetup();
+          saveTunes();
+          playSound("ok", 0.7);
+          afterWork("");
+        },
+      },
+    ],
   });
   return out;
 }

@@ -5,9 +5,11 @@ import { getObject, setObject } from "gtts:save";
 import { FRESH_START_CREDITS } from "./constants";
 import type {
   ActiveChampState,
-  CarTuneState,
   CareerSave,
+  CareerSettings,
+  CarTuneState,
   EventDef,
+  ProSetupState,
   TireGrade,
   UsedLotState,
   WantedState,
@@ -53,13 +55,102 @@ export function defaultCareerSave(): CareerSave {
     totalCareerRaces: 0,
     totalCareerWins: 0,
     totalCareerEarned: 0,
-    settings: {
-      nerfVanillaPayouts: true,
-      nosButton: 0, // 0 = select
-      enableAtmosphere: true,
-      showNosHud: true,
-    },
+    settings: defaultCareerSettings(),
   };
+}
+
+export function defaultCareerSettings(): CareerSettings {
+  return {
+    nerfVanillaPayouts: true,
+    nosButton: 0, // 0 = select
+    enableAtmosphere: true,
+    showNosHud: true,
+    replaySafeMode: false,
+    physicsSteps: 1,
+    showTelemetryHud: false,
+    enableEnduranceSim: true,
+    pitButton: 1, // 1 = triangle (avoids colliding with default SELECT NOS button)
+  };
+}
+
+export function ensureCareerSettings(save: CareerSave): boolean {
+  let changed: boolean = false;
+  if (save.settings == null) {
+    save.settings = defaultCareerSettings();
+    return true;
+  }
+  const s = save.settings;
+  if (s.replaySafeMode == null) {
+    s.replaySafeMode = false;
+    changed = true;
+  }
+  if (s.physicsSteps == null || (s.physicsSteps != 1 && s.physicsSteps != 2 && s.physicsSteps != 4)) {
+    s.physicsSteps = 1;
+    changed = true;
+  }
+  if (s.showTelemetryHud == null) {
+    s.showTelemetryHud = false;
+    changed = true;
+  }
+  if (s.enableEnduranceSim == null) {
+    s.enableEnduranceSim = true;
+    changed = true;
+  }
+  if (s.pitButton == null || s.pitButton < 0 || s.pitButton > 3) {
+    s.pitButton = 1;
+    changed = true;
+  }
+  return changed;
+}
+
+export function defaultProSetup(): ProSetupState {
+  return {
+    tyreModel: "game",
+    frontSpringMult: 1.0,
+    rearSpringMult: 1.0,
+    frontDampingRatio: 0.0,
+    rearDampingRatio: 0.0,
+    frontRideHeightMm: 0.0,
+    rearRideHeightMm: 0.0,
+    frontCamber: 0.0,
+    rearCamber: 0.0,
+    frontToe: 0.0,
+    rearToe: 0.0,
+    lsdPreload: 0.0,
+    lsdAccel: 0.0,
+    lsdDecel: 0.0,
+    centreTorqueSplit: 0.0,
+  };
+}
+
+export function copyProSetup(from?: ProSetupState): ProSetupState {
+  if (from == null) {
+    return defaultProSetup();
+  }
+  return {
+    tyreModel: from.tyreModel,
+    frontSpringMult: from.frontSpringMult,
+    rearSpringMult: from.rearSpringMult,
+    frontDampingRatio: from.frontDampingRatio,
+    rearDampingRatio: from.rearDampingRatio,
+    frontRideHeightMm: from.frontRideHeightMm,
+    rearRideHeightMm: from.rearRideHeightMm,
+    frontCamber: from.frontCamber,
+    rearCamber: from.rearCamber,
+    frontToe: from.frontToe,
+    rearToe: from.rearToe,
+    lsdPreload: from.lsdPreload,
+    lsdAccel: from.lsdAccel,
+    lsdDecel: from.lsdDecel,
+    centreTorqueSplit: from.centreTorqueSplit,
+  };
+}
+
+export function ensureProSetup(tune: CarTuneState): ProSetupState {
+  if (tune.proSetup == null) {
+    tune.proSetup = defaultProSetup();
+  }
+  return tune.proSetup;
 }
 
 export function defaultTireForCategory(category: int, powerPs: int): TireGrade {
@@ -96,6 +187,7 @@ export function defaultTuneForCar(carId: string): CarTuneState {
     rideHeight: 0,
     downforceAdd: 0,
     traction: 1,
+    proSetup: defaultProSetup(),
   };
 }
 
@@ -131,14 +223,7 @@ export function loadAllState(): void {
   const savedCareer = getObject(KEY_CAREER);
   if (savedCareer.ok) {
     careerState = savedCareer.value as CareerSave;
-    if (careerState.settings == null) {
-      careerState.settings = {
-        nerfVanillaPayouts: true,
-        nosButton: 0,
-        enableAtmosphere: true,
-        showNosHud: true,
-      };
-    }
+    ensureCareerSettings(careerState);
     if (careerState.eventBest == null) {
       careerState.eventBest = {}; // a save of 0.1.0
     }

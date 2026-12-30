@@ -3,17 +3,18 @@ import { addCredits, credits } from "gtts:career";
 import { setSetup } from "gtts:cars";
 import { car } from "gtts:gameplay";
 import type { CarSetup } from "gtts:gameplay";
-import { hide, show } from "gtts:hud";
+import { hide, message, show } from "gtts:hud";
 import type { RectShape, TextShape } from "gtts:hud";
 import { axis, held, key, vibrate } from "gtts:input";
 import type { Button } from "gtts:input";
-import { push, resetPhysics, setPhysics } from "gtts:physics";
-import type { PhysicsSpec } from "gtts:physics";
+import { carSetup, push, resetPhysics, setPhysics } from "gtts:physics";
+import type { CarPhysics, PhysicsSpec } from "gtts:physics";
 import { playSound } from "gtts:sound";
 import { formatCredits } from "gtts:time";
 import { text } from "gtts:ui";
 import { CHASSIS_REFRESH_COST, OIL_CHANGE_COST, TUNING_PARTS } from "./constants";
 import { drivenCar, drivenColour, drivesOnTrack, getCarTune } from "./garage";
+import { composeCarPhysics } from "./physics_setup";
 import { evaluateCarPerf } from "./pp";
 import { careerState, saveCareer, saveTunes } from "./state";
 import type { CarTuneState, TuningPartDef } from "./types";
@@ -28,6 +29,14 @@ let nosHudFill: RectShape = { shape: "rect", x: 18.0, y: 204.0, width: 76.0, hei
 let nosHudText: TextShape = { shape: "text", x: 18.0, y: 192.0, text: "NOS 100%", size: 9.0, colour: "#c6f2ff", align: "left" };
 let nosHudShapes: (RectShape | TextShape)[] = [];
 let lastDrawnPct: int = -1;
+
+let activeRaceCarId: string = "";
+let cachedBaseSetup: CarPhysics | nil = null;
+let racePhysicsApplied: boolean = false;
+let lastDynPower: float = 1.0;
+let lastDynFrontGrip: float = 1.0;
+let lastDynRearGrip: float = 1.0;
+let lastDynSyncMs: float = -1000.0;
 
 export function partOwned(tune: CarTuneState, partId: string): boolean {
   return tune.owned.includes(partId);
@@ -208,31 +217,31 @@ export function buildPlayerSetupForCar(carId: string): CarSetup {
   return setup;
 }
 
+export function currentPhysicsSteps(): int {
+  const s = careerState.settings.physicsSteps;
+  if (s == 2 || s == 4) {
+    return s;
+  }
+  return 1;
+}
+
 export function buildPlayerPhysicsForCar(carId: string): PhysicsSpec | nil {
+  if (careerState.settings.replaySafeMode) {
+    return null;
+  }
   const perf = evaluateCarPerf(carId);
   if (perf == null) {
     return null;
   }
-  const hasChange: boolean =
-    Math.abs(perf.powerMult - 1.0) > 0.005 ||
-    Math.abs(perf.weightMult - 1.0) > 0.005 ||
-    Math.abs(perf.gripMult - 1.0) > 0.005 ||
-    Math.abs(perf.brakeMult - 1.0) > 0.005 ||
-    Math.abs(perf.downforceMult - 1.0) > 0.005;
-  if (!hasChange) {
+  const steps: int = currentPhysicsSteps();
+  const tune = getCarTune(carId);
+  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0);
+  if (carPhys == null && steps <= 1) {
     return null;
   }
   return {
-    cars: [
-      {
-        car: 0,
-        power: clampFloat(perf.powerMult, 0.2, 4.0),
-        weight: clampFloat(perf.weightMult, 0.65, 1.5),
-        grip: clampFloat(perf.gripMult, 0.7, 2.0),
-        brakes: clampFloat(perf.brakeMult, 0.7, 2.5),
-        downforce: clampFloat(perf.downforceMult, 0.7, 3.0),
-      },
-    ],
+    stepsPerFrame: steps > 1 ? steps : undefined,
+    cars: carPhys != null ? [carPhys] : undefined,
   };
 }
 
@@ -270,17 +279,49 @@ export function prepareRaceTuning(overrideCarId: string): void {
   nosBottlePct = 0.0;
   nosFiringLast = false;
   lastDrawnPct = -1;
+  activeRaceCarId = "";
+  cachedBaseSetup = null;
+  racePhysicsApplied = false;
+  lastDynPower = 1.0;
+  lastDynFrontGrip = 1.0;
+  lastDynRearGrip = 1.0;
+  lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
 
   // Nothing of the player's car goes onto one the game or an event lends.
   if (carId == "" || !drivesOnTrack(carId)) {
     return;
   }
+  activeRaceCarId = carId;
   const tune = getCarTune(carId);
-  const phys = buildPlayerPhysicsForCar(carId);
-  if (phys != null) {
-    setPhysics(phys);
+  const perf = evaluateCarPerf(carId);
+
+  // Replay-safe mode skips setPhysics() and NOS push() completely so replays stay saveable.
+  if (careerState.settings.replaySafeMode) {
+    if ((perf != null && !perf.isStock) || tune.nos) {
+      message(text("replaySafeMsg"), 3.0);
+    }
+    return;
   }
+
+  const base = carSetup(0);
+  if (base.ok) {
+    cachedBaseSetup = base.value;
+  }
+
+  const steps: int = currentPhysicsSteps();
+  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0) : null;
+  if (carPhys != null || steps > 1) {
+    const spec: PhysicsSpec = {
+      stepsPerFrame: steps > 1 ? steps : undefined,
+      cars: carPhys != null ? [carPhys] : undefined,
+    };
+    const applied = setPhysics(spec);
+    if (applied.ok) {
+      racePhysicsApplied = true;
+    }
+  }
+
   if (tune.nos) {
     nosActiveInRace = true;
     nosBottlePct = 100.0;
@@ -289,13 +330,64 @@ export function prepareRaceTuning(overrideCarId: string): void {
   }
 }
 
+// Composes dynamic endurance wear, fuel limp mode, and pit speed-limiter on top of the tuned car setup.
+export function applyDynamicRaceModifiers(
+  powerScale: float,
+  frontGripScale: float,
+  rearGripScale: float,
+  force: boolean,
+  elapsedMs: float
+): void {
+  if (careerState.settings.replaySafeMode || activeRaceCarId == "") {
+    return;
+  }
+  const pScale: float = clampFloat(powerScale, 0.05, 2.0);
+  const fGrip: float = clampFloat(frontGripScale, 0.1, 2.0);
+  const rGrip: float = clampFloat(rearGripScale, 0.1, 2.0);
+  const delta: float =
+    Math.abs(pScale - lastDynPower) +
+    Math.abs(fGrip - lastDynFrontGrip) +
+    Math.abs(rGrip - lastDynRearGrip);
+  if (!force && (elapsedMs - lastDynSyncMs < 180.0 || delta < 0.004)) {
+    return;
+  }
+  const perf = evaluateCarPerf(activeRaceCarId);
+  if (perf == null) {
+    return;
+  }
+  const tune = getCarTune(activeRaceCarId);
+  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip);
+  lastDynPower = pScale;
+  lastDynFrontGrip = fGrip;
+  lastDynRearGrip = rGrip;
+  lastDynSyncMs = elapsedMs;
+  if (carPhys != null) {
+    const applied = setPhysics({ cars: [carPhys] });
+    if (applied.ok) {
+      racePhysicsApplied = true;
+    }
+  } else if (racePhysicsApplied) {
+    resetPhysics();
+    racePhysicsApplied = false;
+  }
+}
+
 export function clearRaceTuning(): void {
   nosActiveInRace = false;
   nosBottlePct = 0.0;
   nosFiringLast = false;
   lastDrawnPct = -1;
+  activeRaceCarId = "";
+  cachedBaseSetup = null;
+  lastDynPower = 1.0;
+  lastDynFrontGrip = 1.0;
+  lastDynRearGrip = 1.0;
+  lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
-  resetPhysics();
+  if (racePhysicsApplied) {
+    racePhysicsApplied = false;
+    resetPhysics();
+  }
 }
 
 function buildNosHud(): void {

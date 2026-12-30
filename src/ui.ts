@@ -236,9 +236,10 @@ export function openActiveChampPage(): void {
 // =========================================================================
 export function openSettingsPage(): void {
   const s = careerState.settings;
+  const stepsIndex: int = s.physicsSteps == 4 ? 2 : s.physicsSteps == 2 ? 1 : 0;
   openPage({
     title: text("settingsTitle"),
-    subtitle: "GT Beyond Career v0.3.0",
+    subtitle: "GT Beyond Career v0.4.0",
     background: "menu",
     help: text("settingsHelp"),
     items: [
@@ -255,6 +256,63 @@ export function openSettingsPage(): void {
         },
       },
       { kind: "heading", text: text("setRace") },
+      {
+        kind: "toggle",
+        id: "set_replay_safe",
+        text: text("setReplaySafe"),
+        help: text("setReplaySafeHelp"),
+        on: s.replaySafeMode,
+        onChange: (ev): void => {
+          s.replaySafeMode = ev.on;
+          saveCareer();
+        },
+      },
+      {
+        kind: "choice",
+        id: "set_steps",
+        text: text("setSteps"),
+        help: text("setStepsHelp"),
+        options: ["1x", "2x", "4x"],
+        index: stepsIndex,
+        onChange: (ev): void => {
+          s.physicsSteps = ev.index == 2 ? 4 : ev.index == 1 ? 2 : 1;
+          saveCareer();
+        },
+      },
+      {
+        kind: "toggle",
+        id: "set_endurance",
+        text: text("setEndurance"),
+        help: text("setEnduranceHelp"),
+        on: s.enableEnduranceSim,
+        onChange: (ev): void => {
+          s.enableEnduranceSim = ev.on;
+          saveCareer();
+        },
+      },
+      {
+        kind: "choice",
+        id: "set_pit_btn",
+        text: text("setPitBtn"),
+        help: text(s.pitButton == s.nosButton ? "setPitBtnClash" : "setPitBtnHelp"),
+        options: ["SELECT", text("triangle"), "L", "R"],
+        index: s.pitButton,
+        onChange: (ev): void => {
+          s.pitButton = ev.index;
+          saveCareer();
+        },
+      },
+      {
+        kind: "toggle",
+        id: "set_telem_hud",
+        text: text("setTelemHud"),
+        help: text("setTelemHudHelp"),
+        on: s.showTelemetryHud,
+        onChange: (ev): void => {
+          s.showTelemetryHud = ev.on;
+          saveCareer();
+        },
+      },
       {
         kind: "choice",
         id: "set_nos_btn",

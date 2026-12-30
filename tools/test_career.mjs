@@ -49,6 +49,13 @@ function checkPage(page) {
     for (const words of [item.value, item.help, ...(item.options ?? []), ...(item.head ?? []), ...(item.rows ?? []).flat()]) if (typeof words === 'string') bytes(words, 256, item.id);
     for (const card of item.cards ?? []) { bytes(card.title, 64, card.id); bytes(card.help, 256, card.id); }
     for (const place of item.places ?? []) { bytes(place.label, 64, place.id); bytes(place.help, 256, place.id); }
+    if (item.kind === 'slider') {
+      assert.ok(Number.isFinite(item.min) && Number.isFinite(item.max) && item.min < item.max, `${item.id}: bad min/max`);
+      const parts = (item.max - item.min) / item.step;
+      assert.ok(Number.isFinite(item.step) && item.step > 0 && parts >= 1 && parts <= 10000, `${item.id}: bad step ${item.step}`);
+      assert.ok(item.value >= item.min && item.value <= item.max, `${item.id}: value ${item.value} outside [${item.min}, ${item.max}]`);
+      bytes(item.unit, 16, `${item.id}.unit`);
+    }
     if (item.kind !== 'map') continue;
     picture(item.picture);
     shapes(item.draw ?? [], 64, page.title);
@@ -67,7 +74,9 @@ function checkPage(page) {
 // A game with a garage of "model:colour" entries, at most `room` cars and two of a kind.
 function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100, current = '', language = '' } = {}) {
   const game = {
-    garage: [...garage], save: copy(save), km, room, current, day: 5, money: 1e6, pages: [], notes: [], handlers: {}, race: null, track: null, setups: [], physics: null, paint: 0, random: (from) => from,
+    garage: [...garage], save: copy(save), km, room, current, day: 5, money: 1e6, pages: [], notes: [], messages: [], handlers: {},
+    race: null, track: null, setups: [], physics: null, physicsCalls: [], hud: {}, coursesList: [], carSetupValue: null, telemetryValue: null,
+    heldButtons: new Set(), keys: new Set(), paint: 0, random: (from) => from,
     has: (id, colour) => game.garage.includes(`${id}:${colour}`),
     fire: (name, payload = {}) => game.handlers[name]?.(payload),
     menu: () => game.fire('menu_open', { menuId: 'GTTopRoot' }),
@@ -110,7 +119,11 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
   };
   let count = 0;
   const spec = (carId) => ok({ carId, name: language ? "Mitsubishi LANCER EVOLUTION IX GSR Rally Raid Car '05" : `Car ${carId}`, price: 20000, sellPrice: 5000, year: 1998, countryCode: game.country?.(carId) ?? 'JP', makerLabel: 'honda',
-    tunerLabel: 'honda', category: 0, powerPs: 200, massKg: 1080, lengthMm: 4380, drivetrain: 'FF' });
+    tunerLabel: 'honda', category: 0, powerPs: 200, massKg: 1080, lengthMm: 4380, drivetrain: game.drivetrain?.(carId) ?? 'FF' });
+  const checkHudBudget = () => {
+    const total = Object.values(game.hud).reduce((sum, list) => sum + list.length, 0);
+    assert.ok(total <= 32, `HUD shapes ${total} exceeds limit 32: ${JSON.stringify(Object.keys(game.hud))}`);
+  };
   game.gtts = {
     'gtts:career': { addCredits: (n) => { game.money += n; return ok(); }, credits: () => ok(game.money), day: () => ok(game.day), setCredits: (n) => { game.money = n; return ok(); },
       statistics: () => ok({ kilometres: game.km, wins: 3 }), challenges: () => no('unavailable'), challenge: () => no('unavailable') },
@@ -130,8 +143,10 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
         return ok();
       },
       setSetup: (id, colour, values) => { game.setups.push([id, colour, values]); return game.has(id, colour) ? ok() : no('car_not_in_garage'); } },
-    'gtts:gameplay': { car: () => (game.track ? ok({ carId: game.track, speedKmh: game.speed ?? 0 }) : no('not_in_race')), courses: () => ok([]), race: () => ok({ phase: 'racing', timeMs: game.clock }),
+    'gtts:gameplay': { car: () => (game.track ? ok({ carId: game.track, speedKmh: game.speed ?? 0 }) : no('not_in_race')), courses: () => ok(game.coursesList), race: () => ok({ phase: 'racing', timeMs: game.clock }),
       launchRace: (race) => { game.race = race; return ok(); }, launchChallenge: (race) => { game.race = race; return ok(); } },
+    'gtts:hud': { show: (id, shapes) => { game.hud[id] = shapes; checkHudBudget(); return ok(); }, hide: (id) => { delete game.hud[id]; return ok(); }, message: (text) => { game.messages.push(text); return ok(); } },
+    'gtts:input': { held: (btn) => game.heldButtons.has(btn), key: (k) => game.keys.has(k), axis: () => 0, vibrate: () => ok() },
     'gtts:save': { getObject: (key) => (game.save[key] ? ok(copy(game.save[key])) : no('not_found')), setObject: (key, value) => { game.save[key] = copy(value); return ok(); } },
     'gtts:ui': { openPage: (page) => { checkPage(page); page.id = 'page' + ++count; game.pages.push(page); return ok(page.id); }, closePage: close,
       updatePage: (id, changes) => {
@@ -149,7 +164,13 @@ function newGame({ garage = ['integra_r_98:0'], save = {}, km = 1000, room = 100
         return language ? textsOf(language)[key].replace(/\{(\d)\}/g, (all, n) => values[n - 1] ?? all) : [key, ...values].join('|');
       }, registerMenuTile: () => ok() },
     'gtts:events': { on: (name, handler) => { game.handlers[name] = handler; } },
-    'gtts:physics': { push: () => ok(), resetPhysics: () => ok(), setPhysics: (spec) => { game.physics = spec; return ok(); } },
+    'gtts:physics': {
+      push: () => ok(),
+      resetPhysics: () => ok(),
+      setPhysics: (spec) => { game.physics = spec; game.physicsCalls.push(copy(spec)); return ok(); },
+      carSetup: () => (game.carSetupValue ? ok(copy(game.carSetupValue)) : no('unavailable')),
+      telemetry: () => (game.telemetryValue ? ok(copy(game.telemetryValue)) : no('unavailable')),
+    },
     'gtts:time': { formatCredits: (n) => `${n} Cr`, random: (from, to) => game.random(from, to), randomSeed: () => {} },
   };
   return game;
@@ -160,7 +181,7 @@ async function start(game) {
   let source = readFileSync(join(root, 'scripts/main.ts'), 'utf8').replace(/^import type .*$/gm, '')
     .replace(/^import \{([^}]*)\} from "(gtts:\w+)";$/gm, (all, names, mod) => names.split(',').map((name) => name.trim())
       .map((name) => `const ${name} = globalThis.game.gtts["${mod}"]?.${name} ?? (() => ({ ok: true, value: null }));`).join(' '));
-  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, openMapPage, openSettingsPage, openActiveChampPage, getWeeklyBounties, placeWantedRequest, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
+  source += '\nexport { startChampionshipSeries, launchNextChampionshipRound, launchSingleRound, findEventById, getAllStaticEvents, openTuningShopPage, openProSetupPage, composeCarPhysics, getCarTune, evaluateCarPerf, performOilChange, buyOrTogglePart, sellCurrentCarWithValue, chooseColour, openEventPage, openProfilePage, openUsedCarsPage, openHallPage, openMapPage, openSettingsPage, openActiveChampPage, getWeeklyBounties, placeWantedRequest, resolveRoundCourse, resetCourseCache, enduranceWearGrip, enduranceSnapshot, defaultProSetup, WANTED_PRESETS, TUNING_PARTS };\nexport const state = () => careerState;\nexport const wanted = () => wantedState;\n';
   const folder = mkdtempSync(join(tmpdir(), 'career-'));
   globalThis.game = game;
   try {
@@ -497,7 +518,7 @@ test('the Tuning Shop: every field opens, a part is asked for before it is paid,
   const mod = await start(game);
   mod.openTuningShopPage();
   const seen = new Set();
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 16; i++) {
     game.choose(`f${i}`);
     seen.add(`f${i}`);
     game.press(`f${i}`);
@@ -505,8 +526,8 @@ test('the Tuning Shop: every field opens, a part is asked for before it is paid,
     game.page().onBack();
     assert.equal(game.map().chosen, `f${i}`);
   }
-  assert.equal(seen.size, 15);
-  for (let i = 14; i >= 0; i--) if (game.map().places.some((place) => place.id === `f${i}`)) game.choose(`f${i}`);
+  assert.equal(seen.size, 16);
+  for (let i = 15; i >= 0; i--) if (game.map().places.some((place) => place.id === `f${i}`)) game.choose(`f${i}`);
   game.press('f1');
   const money = game.money;
   game.press('c1');
@@ -566,7 +587,7 @@ for (const language of LANGUAGES) {
     game.press('info');
     close();
     mod.openTuningShopPage();
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < 16; i++) {
       game.choose(game.map().places.some((place) => place.id === `f${i}`) ? `f${i}` : game.map().places[0].id);
       if (!game.map().places.some((place) => place.id === `f${i}`)) continue;
       game.press(`f${i}`);
@@ -575,6 +596,8 @@ for (const language of LANGUAGES) {
       game.question = null;
       if (game.map().places.some((place) => place.id === 'c0')) game.page().onBack();
     }
+    close();
+    mod.openProSetupPage('integra_r_98');
     close();
     const cup = easy(mod, prizeEvent(mod));
     mod.startChampionshipSeries(cup, failed);
@@ -586,3 +609,192 @@ for (const language of LANGUAGES) {
     spin(game);
   });
 }
+
+// =========================================================================
+// 0.4.0 TESTS (GT Beyond 0.7.0 / GTTS 1.8.0)
+// =========================================================================
+
+const sampleTelemetry = (more = {}) => ({
+  step: 10, stepSeconds: 0.016683, velocity: [0, 0, -40], speed: 40, yawRate: 0, roll: 0, pitch: 0,
+  gLong: 0.4, gLat: -0.6, gUp: 0, throttle: 0.9, brake: 0, handBrake: 0, steering: 2.5, gear: 4,
+  rpm: 6800, engineTorque: 240, clutch: 1, fuel: 60, mass: 1180,
+  wheels: Array.from({ length: 4 }, () => ({
+    slipRatio: 0.08, slipAngle: 5.5, wheelLoad: 3800, forceLong: 900, forceLat: 1100,
+    grip: 4200, used: 0.82, spin: 120, driveTorque: 120, brakeTorque: 0,
+    compression: 0.02, compressionSpeed: 0, springForce: 1500, damperForce: 100,
+    camber: -1.5, steering: 2.0, dirt: 0, surface: 'tarmac', onGround: true,
+  })),
+  diffRear: { locked: false, lockTorque: 0, left: 60, right: 60 },
+  ...more,
+});
+
+test('0.4.0 save migration backfills new settings defaults without erasing old values', async () => {
+  const game = newGame({ save: { career_v1: oldCareer({ settings: { nerfVanillaPayouts: false, nosButton: 2, enableAtmosphere: false, showNosHud: false } }) } });
+  const mod = await start(game);
+  const s = mod.state().settings;
+  assert.deepEqual(
+    [s.nerfVanillaPayouts, s.nosButton, s.enableAtmosphere, s.showNosHud, s.replaySafeMode, s.physicsSteps, s.showTelemetryHud, s.enableEnduranceSim, s.pitButton],
+    [false, 2, false, false, false, 1, false, true, 1]
+  );
+  assert.equal(game.save.career_v1.settings.pitButton, 1);
+});
+
+test('0.4.0 composeCarPhysics guards driven axles, viscous centre diff, spring/dampingRatio, travelBump, curves, and Magic Formula', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  const mod = await start(game);
+  const tune = mod.getCarTune('integra_r_98');
+  tune.suspension = 2;
+  tune.tire = 'R2';
+  tune.proSetup = {
+    ...mod.defaultProSetup(),
+    tyreModel: 'magic',
+    frontSpringMult: 1.5,
+    rearSpringMult: 1.2,
+    frontDampingRatio: 0.8,
+    rearDampingRatio: 0.75,
+    frontRideHeightMm: -40,
+    rearRideHeightMm: -10,
+    frontCamber: -3.5,
+    rearCamber: -2.0,
+    frontToe: 0.2,
+    rearToe: -0.1,
+    lsdPreload: 60,
+    lsdAccel: 45,
+    lsdDecel: 25,
+    centreTorqueSplit: 35,
+  };
+  const perf = mod.evaluateCarPerf('integra_r_98');
+  // FWD car with viscous centre absent: only front diff emitted, never rear or centre torqueSplit!
+  const fwdBase = {
+    car: 0,
+    tyres: { front: { grip: 1.0 }, rear: { grip: 1.0 } },
+    suspension: {
+      front: { spring: 25000, antiRoll: 12000, rideHeight: 0.08, travelBump: 0.05 },
+      rear: { spring: 20000, antiRoll: 8000, rideHeight: 0.11, travelBump: 0.05 },
+    },
+    differential: { front: { preload: 0, accel: 0, decel: 0 }, centre: { coupling: 200 } },
+  };
+  const out = mod.composeCarPhysics(perf, tune, fwdBase, 1.0, 0.9, 0.95);
+  assert.ok(out != null);
+  assert.ok(out.tyres.front.model.kind === 'magic');
+  assert.ok(out.tyres.front.grip < out.tyres.rear.grip);
+  assert.ok(out.tyres.front.model.lat.b >= 0.1 && out.tyres.front.model.lat.d <= 5.0);
+  // Never sends both spring and frequency or dampers and dampingRatio
+  assert.equal(out.suspension.front.frequency, undefined);
+  assert.equal(out.suspension.front.damperBump, undefined);
+  assert.equal(out.suspension.front.dampingRatio, 0.8);
+  // rideHeight clamped >= 0.03 and travelBump clamped < rideHeight
+  assert.ok(out.suspension.front.rideHeight >= 0.03);
+  assert.ok(out.suspension.front.travelBump < out.suspension.front.rideHeight);
+  // FWD gets front LSD only, no rear LSD, no torqueSplit on viscous centre diff
+  assert.ok(out.differential.front != null);
+  assert.equal(out.differential.rear, undefined);
+  assert.equal(out.differential.centre, undefined);
+
+  // Smooth curve bounds check
+  tune.proSetup.tyreModel = 'smooth';
+  const rwdBase = {
+    car: 0,
+    tyres: { front: { grip: 1.0 }, rear: { grip: 1.0 } },
+    differential: { rear: { preload: 0, accel: 0, decel: 0 }, centre: { torqueSplit: 0.4 } },
+  };
+  const out2 = mod.composeCarPhysics(perf, tune, rwdBase, 1.0, 1.0, 1.0);
+  assert.ok(out2.tyres.front.road.limit.length >= 2 && out2.tyres.front.road.limit.length <= 32);
+  assert.equal(out2.differential.front, undefined);
+  assert.ok(out2.differential.rear != null);
+  assert.equal(out2.differential.centre.torqueSplit, 0.35);
+});
+
+test('0.4.0 replaySafeMode skips all setPhysics() calls while telemetry HUD still renders', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  game.telemetryValue = sampleTelemetry();
+  const mod = await start(game);
+  mod.state().settings.replaySafeMode = true;
+  mod.state().settings.showTelemetryHud = true;
+  const tune = mod.getCarTune('integra_r_98');
+  tune.exhaust = 3;
+  tune.nos = true;
+  const ev = easy(mod, mod.findEventById('end_gv300'));
+  mod.launchSingleRound(ev, 0, failed);
+  assert.equal(game.race.physics, undefined, 'launchRace receives no physics in replaySafeMode');
+  game.track = 'integra_r_98';
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  game.fire('frame', { place: 'race', deltaMs: 120 });
+  assert.equal(game.physicsCalls.length, 0, 'zero setPhysics calls in replaySafeMode');
+  assert.equal(mod.enduranceSnapshot().active, false, 'endurance sim skipped in replaySafeMode');
+  assert.ok(game.hud.gtbc_telemetry != null && game.hud.gtbc_telemetry.length === 9, 'telemetry HUD still works');
+  assert.ok(game.messages.some((m) => m.includes('replaySafeMsg')));
+});
+
+test('0.4.0 endurance wear/grip curve, virtual fuel limp mode, S/F pit stop, and 32-shape HUD budget', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() }, current: 'integra_r_98' });
+  game.telemetryValue = sampleTelemetry();
+  const mod = await start(game);
+  mod.state().settings.showTelemetryHud = true;
+  const tune = mod.getCarTune('integra_r_98');
+  tune.nos = true;
+  tune.tire = 'R3';
+
+  // Verify piecewise grip curve
+  assert.equal(mod.enduranceWearGrip(100, 85), 1.0);
+  assert.equal(mod.enduranceWearGrip(70, 85), 1.0);
+  assert.ok(Math.abs(mod.enduranceWearGrip(30, 85) - 0.84) < 0.001);
+  assert.ok(Math.abs(mod.enduranceWearGrip(0, 85) - 0.58) < 0.001);
+
+  const ev = easy(mod, mod.findEventById('end_nurb24h'));
+  mod.launchSingleRound(ev, 0, failed);
+  game.track = 'integra_r_98';
+  game.clock = 0;
+  game.fire('race_grid', { replay: false });
+  game.fire('race_go', { replay: false });
+  assert.equal(mod.enduranceSnapshot().active, true);
+
+  // Run enough ticks (~220s at ~0.32 L/s) to wear tyres and burn through the 60L virtual tank (fuelRate=2.0).
+  for (let i = 0; i < 2200; i++) {
+    game.clock += 100;
+    game.fire('frame', { place: 'race', deltaMs: 100 });
+  }
+  const mid = mod.enduranceSnapshot();
+  assert.ok(mid.wear[0] < 95, `expected wear < 95, got ${mid.wear[0]}`);
+  assert.equal(mid.fuelL, 0, 'tank should hit empty limp mode');
+  assert.ok(game.messages.some((m) => m.includes('endLowFuelMsg')));
+  assert.ok(game.physics.cars[0].power < 0.4, `expected limp mode power, got ${game.physics.cars[0].power}`);
+
+  // All 3 HUDs active simultaneously must stay <= 32 shapes!
+  const totalShapes = Object.values(game.hud).reduce((sum, list) => sum + list.length, 0);
+  assert.ok(totalShapes > 0 && totalShapes <= 32, `total HUD shapes=${totalShapes}`);
+  assert.ok(game.hud.gtbc_nos && game.hud.gtbc_endurance && game.hud.gtbc_telemetry);
+
+  // Request pit stop via default TRIANGLE button, cross S/F via lap event, complete servicing.
+  game.heldButtons.add('triangle');
+  game.fire('frame', { place: 'race', deltaMs: 50 });
+  game.heldButtons.delete('triangle');
+  assert.equal(mod.enduranceSnapshot().pitPhase, 'requested');
+  game.fire('lap', { car: 0, lap: 2, timeMs: 120000, best: false, valid: true, replay: false });
+  assert.equal(mod.enduranceSnapshot().pitPhase, 'servicing');
+  for (let i = 0; i < 120; i++) {
+    game.fire('frame', { place: 'race', deltaMs: 100 });
+    if (mod.enduranceSnapshot().pitPhase === 'racing') break;
+  }
+  const after = mod.enduranceSnapshot();
+  assert.equal(after.pitPhase, 'racing');
+  assert.equal(after.wear[0], 100);
+  assert.equal(after.fuelL, after.fuelCapL);
+  assert.ok(game.messages.some((m) => m.includes('pitDoneMsg')));
+});
+
+test('0.4.0 resolveRoundCourse supports custom .gttrack futureCourse and gates timeOfDay safely', async () => {
+  const game = newGame({ save: { career_v1: oldCareer() } });
+  game.coursesList = [
+    { courseId: 'tsukuba_ps2', name: 'Tsukuba', reverse: false, lengthMetres: 2045, surface: 'tarmac', timesOfDay: [] },
+    { courseId: 'mod_night_loop', name: 'Night Loop', reverse: false, lengthMetres: 4500, surface: 'tarmac', timesOfDay: [{ id: 'dusk', name: 'Dusk' }, { id: 'night', name: 'Night' }] },
+  ];
+  const mod = await start(game);
+  mod.resetCourseCache();
+  assert.deepEqual(mod.resolveRoundCourse({ id: 'a', course: 'tsukuba_ps2', laps: 3, timeOfDay: 'night' }), { courseId: 'tsukuba_ps2', timeOfDay: undefined });
+  assert.deepEqual(mod.resolveRoundCourse({ id: 'b', course: 'tsukuba_ps2', futureCourse: 'missing_track', laps: 3, timeOfDay: 'night' }), { courseId: 'tsukuba_ps2', timeOfDay: undefined });
+  assert.deepEqual(mod.resolveRoundCourse({ id: 'c', course: 'tsukuba_ps2', futureCourse: 'mod_night_loop', laps: 3, timeOfDay: 'night' }), { courseId: 'mod_night_loop', timeOfDay: 'night' });
+  assert.deepEqual(mod.resolveRoundCourse({ id: 'd', course: 'tsukuba_ps2', futureCourse: 'mod_night_loop', laps: 3, timeOfDay: 'noon' }), { courseId: 'mod_night_loop', timeOfDay: undefined });
+});
+

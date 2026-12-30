@@ -3,22 +3,22 @@ import { addCredits, challenge, credits, day, setCredits, statistics } from "gtt
 import { buyCar, carSpec, cars, colours, currentCar, giveCar, makers, selectCar, sellCar, setSetup, setup } from "gtts:cars";
 import type { CarSpec, CarView, CarsResult } from "gtts:cars";
 import { on } from "gtts:events";
-import type { FramePayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
+import type { FramePayload, LapPayload, MenuOpenPayload, RaceEndPayload, RaceGridPayload, TilePressPayload } from "gtts:events";
 import { car, courses, launchChallenge, launchRace, race } from "gtts:gameplay";
-import type { CarSetup, OpponentSpec, RaceResult, TyreName } from "gtts:gameplay";
-import { hide, show } from "gtts:hud";
+import type { CarSetup, CourseInfo, OpponentSpec, RaceResult, TyreName } from "gtts:gameplay";
+import { hide, message, show } from "gtts:hud";
 import type { RectShape, TextShape } from "gtts:hud";
 import { axis, held, key, vibrate } from "gtts:input";
 import type { Button } from "gtts:input";
-import { push, resetPhysics, setPhysics } from "gtts:physics";
-import type { PhysicsSpec } from "gtts:physics";
+import { carSetup, push, resetPhysics, setPhysics, telemetry } from "gtts:physics";
+import type { CarPhysics, CarTelemetry, CentreNumbers, DifferentialNumbers, Differentials, GroundCurves, PhysicsSpec, SuspensionAxles, SuspensionNumbers, TyreAxles, TyreModel, TyreNumbers } from "gtts:physics";
 import { getObject, setObject } from "gtts:save";
 import { resetScene, setScene } from "gtts:scene";
 import type { SceneChange } from "gtts:scene";
 import { playSound } from "gtts:sound";
 import { formatCredits, random, randomSeed } from "gtts:time";
 import { ask, closePage, notify, openPage, registerMenuTile, text, updatePage } from "gtts:ui";
-import type { AnswerEvent, MapEvent, MapItem, MapPlace, PageCar, PageFrame, PageItem, PageSpec, RowCard, RowCardEvent, Shape } from "gtts:ui";
+import type { AnswerEvent, MapEvent, MapItem, MapPlace, PageCar, PageFrame, PageItem, PageSpec, RowCard, RowCardEvent, Shape, SliderEvent } from "gtts:ui";
 
 // === src/types.ts ===
 // Shared data types for GT Beyond Career.
@@ -67,11 +67,35 @@ interface EntryRules {
   readonly nameContains?: string[];
 }
 
+type TyreModelMode = "game" | "smooth" | "magic";
+
+interface ProSetupState {
+  tyreModel: TyreModelMode;
+  frontSpringMult: float;
+  rearSpringMult: float;
+  frontDampingRatio: float;
+  rearDampingRatio: float;
+  frontRideHeightMm: float;
+  rearRideHeightMm: float;
+  frontCamber: float;
+  rearCamber: float;
+  frontToe: float;
+  rearToe: float;
+  lsdPreload: float;
+  lsdAccel: float;
+  lsdDecel: float;
+  centreTorqueSplit: float;
+}
+
 interface RoundDef {
   readonly id: string;
   readonly course: string;
   readonly laps: int;
   readonly futureCourse?: string;
+  readonly timeOfDay?: string;
+  readonly endurance?: boolean;
+  readonly wearRate?: float;
+  readonly fuelRate?: float;
   readonly mood?: SceneMood;
   readonly aiSkill?: int;
   readonly startType?: "grid" | "rolling" | "delayed";
@@ -128,6 +152,7 @@ interface CarTuneState {
   rideHeight: int;
   downforceAdd: int;
   traction: int;
+  proSetup?: ProSetupState; // since 0.4.0
 }
 
 interface UsedCarListing {
@@ -170,6 +195,11 @@ interface CareerSettings {
   nosButton: int; // 0 = select, 1 = triangle, 2 = l, 3 = r
   enableAtmosphere: boolean;
   showNosHud: boolean;
+  replaySafeMode: boolean;     // since 0.4.0: skips setPhysics/push so replays stay saveable
+  physicsSteps: int;           // since 0.4.0: 1, 2, or 4 stepsPerFrame
+  showTelemetryHud: boolean;   // since 0.4.0
+  enableEnduranceSim: boolean; // since 0.4.0
+  pitButton: int;              // since 0.4.0: 0 = select, 1 = triangle, 2 = l, 3 = r
 }
 
 // A prize roulette that is won and not yet spun to its end. `win` is drawn when it is won.
@@ -575,13 +605,102 @@ function defaultCareerSave(): CareerSave {
     totalCareerRaces: 0,
     totalCareerWins: 0,
     totalCareerEarned: 0,
-    settings: {
-      nerfVanillaPayouts: true,
-      nosButton: 0, // 0 = select
-      enableAtmosphere: true,
-      showNosHud: true,
-    },
+    settings: defaultCareerSettings(),
   };
+}
+
+function defaultCareerSettings(): CareerSettings {
+  return {
+    nerfVanillaPayouts: true,
+    nosButton: 0, // 0 = select
+    enableAtmosphere: true,
+    showNosHud: true,
+    replaySafeMode: false,
+    physicsSteps: 1,
+    showTelemetryHud: false,
+    enableEnduranceSim: true,
+    pitButton: 1, // 1 = triangle (avoids colliding with default SELECT NOS button)
+  };
+}
+
+function ensureCareerSettings(save: CareerSave): boolean {
+  let changed: boolean = false;
+  if (save.settings == null) {
+    save.settings = defaultCareerSettings();
+    return true;
+  }
+  const s = save.settings;
+  if (s.replaySafeMode == null) {
+    s.replaySafeMode = false;
+    changed = true;
+  }
+  if (s.physicsSteps == null || (s.physicsSteps != 1 && s.physicsSteps != 2 && s.physicsSteps != 4)) {
+    s.physicsSteps = 1;
+    changed = true;
+  }
+  if (s.showTelemetryHud == null) {
+    s.showTelemetryHud = false;
+    changed = true;
+  }
+  if (s.enableEnduranceSim == null) {
+    s.enableEnduranceSim = true;
+    changed = true;
+  }
+  if (s.pitButton == null || s.pitButton < 0 || s.pitButton > 3) {
+    s.pitButton = 1;
+    changed = true;
+  }
+  return changed;
+}
+
+function defaultProSetup(): ProSetupState {
+  return {
+    tyreModel: "game",
+    frontSpringMult: 1.0,
+    rearSpringMult: 1.0,
+    frontDampingRatio: 0.0,
+    rearDampingRatio: 0.0,
+    frontRideHeightMm: 0.0,
+    rearRideHeightMm: 0.0,
+    frontCamber: 0.0,
+    rearCamber: 0.0,
+    frontToe: 0.0,
+    rearToe: 0.0,
+    lsdPreload: 0.0,
+    lsdAccel: 0.0,
+    lsdDecel: 0.0,
+    centreTorqueSplit: 0.0,
+  };
+}
+
+function copyProSetup(from?: ProSetupState): ProSetupState {
+  if (from == null) {
+    return defaultProSetup();
+  }
+  return {
+    tyreModel: from.tyreModel,
+    frontSpringMult: from.frontSpringMult,
+    rearSpringMult: from.rearSpringMult,
+    frontDampingRatio: from.frontDampingRatio,
+    rearDampingRatio: from.rearDampingRatio,
+    frontRideHeightMm: from.frontRideHeightMm,
+    rearRideHeightMm: from.rearRideHeightMm,
+    frontCamber: from.frontCamber,
+    rearCamber: from.rearCamber,
+    frontToe: from.frontToe,
+    rearToe: from.rearToe,
+    lsdPreload: from.lsdPreload,
+    lsdAccel: from.lsdAccel,
+    lsdDecel: from.lsdDecel,
+    centreTorqueSplit: from.centreTorqueSplit,
+  };
+}
+
+function ensureProSetup(tune: CarTuneState): ProSetupState {
+  if (tune.proSetup == null) {
+    tune.proSetup = defaultProSetup();
+  }
+  return tune.proSetup;
 }
 
 function defaultTireForCategory(category: int, powerPs: int): TireGrade {
@@ -618,6 +737,7 @@ function defaultTuneForCar(carId: string): CarTuneState {
     rideHeight: 0,
     downforceAdd: 0,
     traction: 1,
+    proSetup: defaultProSetup(),
   };
 }
 
@@ -653,14 +773,7 @@ function loadAllState(): void {
   const savedCareer = getObject(KEY_CAREER);
   if (savedCareer.ok) {
     careerState = savedCareer.value as CareerSave;
-    if (careerState.settings == null) {
-      careerState.settings = {
-        nerfVanillaPayouts: true,
-        nosButton: 0,
-        enableAtmosphere: true,
-        showNosHud: true,
-      };
-    }
+    ensureCareerSettings(careerState);
     if (careerState.eventBest == null) {
       careerState.eventBest = {}; // a save of 0.1.0
     }
@@ -919,6 +1032,7 @@ function copyOfTune(from: CarTuneState, km: float): CarTuneState {
     rideHeight: from.rideHeight,
     downforceAdd: from.downforceAdd,
     traction: from.traction,
+    proSetup: copyProSetup(from.proSetup),
   };
 }
 
@@ -1076,7 +1190,8 @@ function findLostPrizes(): string[] {
 
 // Brings a save of 0.1.0 or 0.2.0 up to date, once its parts are read.
 function upgradeSave(): void {
-  const old: boolean = careerState.owedCars == null || careerState.roulettes == null || careerState.colourDriven == null;
+  const settingsChanged: boolean = ensureCareerSettings(careerState);
+  const old: boolean = careerState.owedCars == null || careerState.roulettes == null || careerState.colourDriven == null || settingsChanged;
   garageChanged();
   if (careerState.colourDriven == null) {
     careerState.colourDriven = {};
@@ -1648,8 +1763,389 @@ function checkAndAwardLicenceBonuses(): int {
   return totalAwarded;
 }
 
+// === src/physics_setup.ts ===
+// Pure mechanical physics composer for GT Beyond 0.7.0 (GTTS 1.8.0): tyres, Pacejka Magic Formula, suspension, and differentials.
+
+
+
+function clampPhys(v: float, lo: float, hi: float): float {
+  if (v != v) {
+    return lo;
+  }
+  if (v < lo) {
+    return lo;
+  }
+  if (v > hi) {
+    return hi;
+  }
+  return v;
+}
+
+function finiteOr(v: float | nil, fallback: float): float {
+  if (v == null || v != v || v < -1.0e9 || v > 1.0e9) {
+    return fallback;
+  }
+  return v;
+}
+
+function hasCustomProSetup(pro?: ProSetupState): boolean {
+  if (pro == null) {
+    return false;
+  }
+  if (pro.tyreModel != "game") {
+    return true;
+  }
+  return (
+    Math.abs(pro.frontSpringMult - 1.0) > 0.01 ||
+    Math.abs(pro.rearSpringMult - 1.0) > 0.01 ||
+    pro.frontDampingRatio > 0.05 ||
+    pro.rearDampingRatio > 0.05 ||
+    Math.abs(pro.frontRideHeightMm) > 0.5 ||
+    Math.abs(pro.rearRideHeightMm) > 0.5 ||
+    pro.frontCamber < -0.05 ||
+    pro.rearCamber < -0.05 ||
+    Math.abs(pro.frontToe) > 0.02 ||
+    Math.abs(pro.rearToe) > 0.02 ||
+    pro.lsdPreload > 0.5 ||
+    pro.lsdAccel > 0.5 ||
+    pro.lsdDecel > 0.5 ||
+    pro.centreTorqueSplit >= 5.0
+  );
+}
+
+// Pacejka Magic Formula preset scaled by equipped tire compound (strictly inside GTTS 1.8.0 bounds).
+function buildMagicTyreModel(tire: TireGrade): TyreModel {
+  let bLat: float = 9.5;
+  let dPeak: float = 1.02;
+  let cShape: float = 1.38;
+  let eCurv: float = 0.05;
+  switch (tire) {
+    case "N1":
+      bLat = 7.5;
+      dPeak = 0.96;
+      cShape = 1.35;
+      eCurv = 0.15;
+      break;
+    case "N2":
+      bLat = 8.2;
+      dPeak = 0.98;
+      cShape = 1.36;
+      eCurv = 0.12;
+      break;
+    case "N3":
+      bLat = 9.0;
+      dPeak = 1.0;
+      cShape = 1.38;
+      eCurv = 0.1;
+      break;
+    case "S1":
+      bLat = 9.5;
+      dPeak = 1.02;
+      cShape = 1.38;
+      eCurv = 0.05;
+      break;
+    case "S2":
+      bLat = 10.5;
+      dPeak = 1.04;
+      cShape = 1.4;
+      eCurv = 0.02;
+      break;
+    case "S3":
+      bLat = 11.5;
+      dPeak = 1.06;
+      cShape = 1.42;
+      eCurv = 0.0;
+      break;
+    case "R1":
+      bLat = 12.0;
+      dPeak = 1.08;
+      cShape = 1.42;
+      eCurv = 0.1;
+      break;
+    case "R2":
+      bLat = 13.5;
+      dPeak = 1.11;
+      cShape = 1.44;
+      eCurv = 0.18;
+      break;
+    case "R3":
+      bLat = 15.0;
+      dPeak = 1.14;
+      cShape = 1.45;
+      eCurv = 0.25;
+      break;
+  }
+  const bLong: float = clampPhys(bLat * 1.25, 0.1, 100.0);
+  return {
+    kind: "magic",
+    long: { b: bLong, c: cShape, d: dPeak, e: clampPhys(eCurv + 0.05, -10.0, 1.0) },
+    lat: { b: clampPhys(bLat, 0.1, 100.0), c: cShape, d: dPeak, e: clampPhys(eCurv, -10.0, 1.0) },
+    loadSensitivity: 0.12,
+    ellipse: 0.92,
+    relaxationLong: 0.15,
+    relaxationLat: 0.35,
+  };
+}
+
+// Smooth post-peak road grip curves that remove the harsh cliff while staying inside 2..32 points.
+function buildSmoothRoadCurves(): GroundCurves {
+  return {
+    limit: [
+      [0.0, 1.0],
+      [0.22, 1.06],
+      [0.55, 1.03],
+      [1.0, 0.96],
+      [2.5, 0.9],
+      [10.0, 0.88],
+    ],
+    slipLat: [
+      [0.0, 0.0],
+      [4.0, 0.72],
+      [9.0, 1.02],
+      [16.0, 1.0],
+      [30.0, 0.93],
+      [90.0, 0.86],
+    ],
+  };
+}
+
+function buildAxleSuspension(
+  level: int,
+  baseAxle: SuspensionNumbers | nil,
+  springMult: float,
+  dampingRatio: float,
+  rideHeightMm: float,
+  camber: float,
+  toe: float
+): SuspensionNumbers | nil {
+  if (level < 1 || baseAxle == null) {
+    return null;
+  }
+  const presetSpring: float = level == 1 ? 1.15 : 1.3;
+  const presetRoll: float = level == 1 ? 1.15 : 1.3;
+  const presetHeightMm: float = level == 1 ? -10.0 : -20.0;
+
+  let hasAny: boolean = false;
+  let springVal: float | nil = null;
+  let antiRollVal: float | nil = null;
+  let dampVal: float | nil = null;
+  let rideVal: float | nil = null;
+  let travelBumpVal: float | nil = null;
+  let camberVal: float | nil = null;
+  let toeVal: float | nil = null;
+
+  const totalSpringMult: float = clampPhys(presetSpring * finiteOr(springMult, 1.0), 0.5, 3.0);
+  if (baseAxle.spring != null) {
+    springVal = clampPhys(finiteOr(baseAxle.spring, 20000.0) * totalSpringMult, 1000.0, 1000000.0);
+    hasAny = true;
+  }
+  if (baseAxle.antiRoll != null && baseAxle.antiRoll > 0.0) {
+    antiRollVal = clampPhys(finiteOr(baseAxle.antiRoll, 0.0) * presetRoll, 0.0, 1000000.0);
+    hasAny = true;
+  }
+  // Never emit damperBump/Rebound together with dampingRatio; only dampingRatio is sent here.
+  if (level >= 2 && dampingRatio > 0.05) {
+    dampVal = clampPhys(finiteOr(dampingRatio, 0.7), 0.2, 3.0);
+    hasAny = true;
+  }
+  if (baseAxle.rideHeight != null) {
+    const totalDeltaM: float = (presetHeightMm + clampPhys(finiteOr(rideHeightMm, 0.0), -40.0, 40.0)) / 1000.0;
+    rideVal = clampPhys(finiteOr(baseAxle.rideHeight, 0.12) + totalDeltaM, 0.03, 0.5);
+    if (baseAxle.travelBump != null && rideVal < baseAxle.travelBump) {
+      travelBumpVal = Math.max(0.005, rideVal - 0.005);
+    }
+    hasAny = true;
+  }
+  if (camber < -0.05) {
+    camberVal = clampPhys(finiteOr(camber, 0.0), -10.0, 0.0);
+    hasAny = true;
+  }
+  if (level >= 2 && Math.abs(toe) > 0.02) {
+    toeVal = clampPhys(finiteOr(toe, 0.0), -2.0, 2.0);
+    hasAny = true;
+  }
+
+  if (!hasAny) {
+    return null;
+  }
+  const out: SuspensionNumbers = {};
+  if (springVal != null) {
+    out.spring = springVal;
+  }
+  if (antiRollVal != null) {
+    out.antiRoll = antiRollVal;
+  }
+  if (dampVal != null) {
+    out.dampingRatio = dampVal;
+  }
+  if (rideVal != null) {
+    out.rideHeight = rideVal;
+  }
+  if (travelBumpVal != null) {
+    out.travelBump = travelBumpVal;
+  }
+  if (camberVal != null) {
+    out.camber = camberVal;
+  }
+  if (toeVal != null) {
+    out.toe = toeVal;
+  }
+  return out;
+}
+
+function buildAxleTyre(
+  baseTyre: TyreNumbers | nil,
+  tireGrade: TireGrade,
+  mode: string,
+  gripScale: float
+): TyreNumbers | nil {
+  const scaleOk: boolean = Math.abs(gripScale - 1.0) > 0.003;
+  if (!scaleOk && mode == "game") {
+    return null;
+  }
+  const out: TyreNumbers = {};
+  if (scaleOk) {
+    const baseGrip: float = baseTyre != null && baseTyre.grip != null ? finiteOr(baseTyre.grip, 1.0) : 1.0;
+    out.grip = clampPhys(baseGrip * clampPhys(finiteOr(gripScale, 1.0), 0.1, 10.0), 0.05, 10.0);
+  }
+  if (mode == "smooth") {
+    out.road = buildSmoothRoadCurves();
+  } else if (mode == "magic") {
+    out.model = buildMagicTyreModel(tireGrade);
+  }
+  return out;
+}
+
+function buildLsdNumbers(preload: float, accelPct: float, decelPct: float): DifferentialNumbers {
+  return {
+    preload: clampPhys(finiteOr(preload, 0.0), 0.0, 10000.0),
+    accel: clampPhys(finiteOr(accelPct, 0.0) / 100.0, 0.0, 1.0),
+    decel: clampPhys(finiteOr(decelPct, 0.0) / 100.0, 0.0, 1.0),
+  };
+}
+
+// Composes tuning factors, real mechanical suspension/differential/tyre settings, and dynamic endurance modifiers.
+// Returns null when nothing differs from stock so callers can skip setPhysics().
+function composeCarPhysics(
+  perf: CarPerfSummary,
+  tune: CarTuneState,
+  base: CarPhysics | nil,
+  dynPowerScale: float,
+  dynFrontGrip: float,
+  dynRearGrip: float
+): CarPhysics | nil {
+  const pro = tune.proSetup;
+  const tyreMode: string = pro != null ? pro.tyreModel : "game";
+  const pScale: float = clampPhys(finiteOr(dynPowerScale, 1.0), 0.05, 2.0);
+  const fGrip: float = clampPhys(finiteOr(dynFrontGrip, 1.0), 0.1, 2.0);
+  const rGrip: float = clampPhys(finiteOr(dynRearGrip, 1.0), 0.1, 2.0);
+
+  const powerMult: float = clampPhys(perf.powerMult * pScale, 0.1, 4.0);
+  const weightMult: float = clampPhys(perf.weightMult, 0.65, 1.5);
+  const avgDynGrip: float = (fGrip + rGrip) * 0.5;
+  const baseGripMult: float = base != null ? perf.gripMult : perf.gripMult * avgDynGrip;
+  const gripMult: float = clampPhys(baseGripMult, 0.1, 2.5);
+  const brakeMult: float = clampPhys(perf.brakeMult, 0.7, 2.5);
+  const downforceMult: float = clampPhys(perf.downforceMult, 0.7, 3.0);
+
+  const hasPower: boolean = Math.abs(powerMult - 1.0) > 0.005;
+  const hasWeight: boolean = Math.abs(weightMult - 1.0) > 0.005;
+  const hasGrip: boolean = Math.abs(gripMult - 1.0) > 0.005;
+  const hasBrakes: boolean = Math.abs(brakeMult - 1.0) > 0.005;
+  const hasDownforce: boolean = Math.abs(downforceMult - 1.0) > 0.005;
+
+  let tyresOut: TyreAxles | nil = null;
+  let suspOut: SuspensionAxles | nil = null;
+  let diffOut: Differentials | nil = null;
+
+  if (base != null) {
+    const tf = buildAxleTyre(base.tyres?.front, tune.tire, tyreMode, fGrip);
+    const tr = buildAxleTyre(base.tyres?.rear, tune.tire, tyreMode, rGrip);
+    if (tf != null || tr != null) {
+      tyresOut = {};
+      if (tf != null) {
+        tyresOut.front = tf;
+      }
+      if (tr != null) {
+        tyresOut.rear = tr;
+      }
+    }
+
+    if (tune.suspension >= 1) {
+      const fSpring: float = pro != null ? pro.frontSpringMult : 1.0;
+      const rSpring: float = pro != null ? pro.rearSpringMult : 1.0;
+      const fDamp: float = pro != null ? pro.frontDampingRatio : 0.0;
+      const rDamp: float = pro != null ? pro.rearDampingRatio : 0.0;
+      const fRide: float = pro != null ? pro.frontRideHeightMm : 0.0;
+      const rRide: float = pro != null ? pro.rearRideHeightMm : 0.0;
+      const fCamber: float = pro != null ? pro.frontCamber : 0.0;
+      const rCamber: float = pro != null ? pro.rearCamber : 0.0;
+      const fToe: float = pro != null ? pro.frontToe : 0.0;
+      const rToe: float = pro != null ? pro.rearToe : 0.0;
+
+      const sf = buildAxleSuspension(tune.suspension, base.suspension?.front, fSpring, fDamp, fRide, fCamber, fToe);
+      const sr = buildAxleSuspension(tune.suspension, base.suspension?.rear, rSpring, rDamp, rRide, rCamber, rToe);
+      if (sf != null || sr != null) {
+        suspOut = {};
+        if (sf != null) {
+          suspOut.front = sf;
+        }
+        if (sr != null) {
+          suspOut.rear = sr;
+        }
+      }
+    }
+
+    if (tune.suspension >= 2 && pro != null) {
+      const wantsLsd: boolean = pro.lsdPreload > 0.5 || pro.lsdAccel > 0.5 || pro.lsdDecel > 0.5;
+      const wantsSplit: boolean = pro.centreTorqueSplit >= 5.0;
+      const baseDiff = base.differential;
+      let anyDiff: boolean = false;
+      const nextDiff: Differentials = {};
+      if (wantsLsd && baseDiff != null) {
+        if (baseDiff.front != null) {
+          nextDiff.front = buildLsdNumbers(pro.lsdPreload, pro.lsdAccel, pro.lsdDecel);
+          anyDiff = true;
+        }
+        if (baseDiff.rear != null) {
+          nextDiff.rear = buildLsdNumbers(pro.lsdPreload, pro.lsdAccel, pro.lsdDecel);
+          anyDiff = true;
+        }
+      }
+      // Only emit torqueSplit on AWD cars that expose it (never on viscous coupling cars).
+      if (wantsSplit && baseDiff?.centre?.torqueSplit != null) {
+        const centre: CentreNumbers = {
+          torqueSplit: clampPhys(finiteOr(pro.centreTorqueSplit, 35.0) / 100.0, 0.0, 0.9),
+        };
+        nextDiff.centre = centre;
+        anyDiff = true;
+      }
+      if (anyDiff) {
+        diffOut = nextDiff;
+      }
+    }
+  }
+
+  if (!hasPower && !hasWeight && !hasGrip && !hasBrakes && !hasDownforce && tyresOut == null && suspOut == null && diffOut == null) {
+    return null;
+  }
+
+  return {
+    car: 0,
+    power: hasPower ? powerMult : undefined,
+    weight: hasWeight ? weightMult : undefined,
+    grip: hasGrip ? gripMult : undefined,
+    brakes: hasBrakes ? brakeMult : undefined,
+    downforce: hasDownforce ? downforceMult : undefined,
+    tyres: tyresOut ?? undefined,
+    suspension: suspOut ?? undefined,
+    differential: diffOut ?? undefined,
+  };
+}
+
 // === src/tuning.ts ===
 // GT4/GT5 Tuning Shop, GT Auto Oil/Rigidity Maintenance, Live Physics Sync, and Working Nitrous (NOS).
+
 
 
 
@@ -1674,6 +2170,14 @@ let nosHudFill: RectShape = { shape: "rect", x: 18.0, y: 204.0, width: 76.0, hei
 let nosHudText: TextShape = { shape: "text", x: 18.0, y: 192.0, text: "NOS 100%", size: 9.0, colour: "#c6f2ff", align: "left" };
 let nosHudShapes: (RectShape | TextShape)[] = [];
 let lastDrawnPct: int = -1;
+
+let activeRaceCarId: string = "";
+let cachedBaseSetup: CarPhysics | nil = null;
+let racePhysicsApplied: boolean = false;
+let lastDynPower: float = 1.0;
+let lastDynFrontGrip: float = 1.0;
+let lastDynRearGrip: float = 1.0;
+let lastDynSyncMs: float = -1000.0;
 
 function partOwned(tune: CarTuneState, partId: string): boolean {
   return tune.owned.includes(partId);
@@ -1854,31 +2358,31 @@ function buildPlayerSetupForCar(carId: string): CarSetup {
   return setup;
 }
 
+function currentPhysicsSteps(): int {
+  const s = careerState.settings.physicsSteps;
+  if (s == 2 || s == 4) {
+    return s;
+  }
+  return 1;
+}
+
 function buildPlayerPhysicsForCar(carId: string): PhysicsSpec | nil {
+  if (careerState.settings.replaySafeMode) {
+    return null;
+  }
   const perf = evaluateCarPerf(carId);
   if (perf == null) {
     return null;
   }
-  const hasChange: boolean =
-    Math.abs(perf.powerMult - 1.0) > 0.005 ||
-    Math.abs(perf.weightMult - 1.0) > 0.005 ||
-    Math.abs(perf.gripMult - 1.0) > 0.005 ||
-    Math.abs(perf.brakeMult - 1.0) > 0.005 ||
-    Math.abs(perf.downforceMult - 1.0) > 0.005;
-  if (!hasChange) {
+  const steps: int = currentPhysicsSteps();
+  const tune = getCarTune(carId);
+  const carPhys = composeCarPhysics(perf, tune, null, 1.0, 1.0, 1.0);
+  if (carPhys == null && steps <= 1) {
     return null;
   }
   return {
-    cars: [
-      {
-        car: 0,
-        power: clampFloat(perf.powerMult, 0.2, 4.0),
-        weight: clampFloat(perf.weightMult, 0.65, 1.5),
-        grip: clampFloat(perf.gripMult, 0.7, 2.0),
-        brakes: clampFloat(perf.brakeMult, 0.7, 2.5),
-        downforce: clampFloat(perf.downforceMult, 0.7, 3.0),
-      },
-    ],
+    stepsPerFrame: steps > 1 ? steps : undefined,
+    cars: carPhys != null ? [carPhys] : undefined,
   };
 }
 
@@ -1916,17 +2420,49 @@ function prepareRaceTuning(overrideCarId: string): void {
   nosBottlePct = 0.0;
   nosFiringLast = false;
   lastDrawnPct = -1;
+  activeRaceCarId = "";
+  cachedBaseSetup = null;
+  racePhysicsApplied = false;
+  lastDynPower = 1.0;
+  lastDynFrontGrip = 1.0;
+  lastDynRearGrip = 1.0;
+  lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
 
   // Nothing of the player's car goes onto one the game or an event lends.
   if (carId == "" || !drivesOnTrack(carId)) {
     return;
   }
+  activeRaceCarId = carId;
   const tune = getCarTune(carId);
-  const phys = buildPlayerPhysicsForCar(carId);
-  if (phys != null) {
-    setPhysics(phys);
+  const perf = evaluateCarPerf(carId);
+
+  // Replay-safe mode skips setPhysics() and NOS push() completely so replays stay saveable.
+  if (careerState.settings.replaySafeMode) {
+    if ((perf != null && !perf.isStock) || tune.nos) {
+      message(text("replaySafeMsg"), 3.0);
+    }
+    return;
   }
+
+  const base = carSetup(0);
+  if (base.ok) {
+    cachedBaseSetup = base.value;
+  }
+
+  const steps: int = currentPhysicsSteps();
+  const carPhys = perf != null ? composeCarPhysics(perf, tune, cachedBaseSetup, 1.0, 1.0, 1.0) : null;
+  if (carPhys != null || steps > 1) {
+    const spec: PhysicsSpec = {
+      stepsPerFrame: steps > 1 ? steps : undefined,
+      cars: carPhys != null ? [carPhys] : undefined,
+    };
+    const applied = setPhysics(spec);
+    if (applied.ok) {
+      racePhysicsApplied = true;
+    }
+  }
+
   if (tune.nos) {
     nosActiveInRace = true;
     nosBottlePct = 100.0;
@@ -1935,13 +2471,64 @@ function prepareRaceTuning(overrideCarId: string): void {
   }
 }
 
+// Composes dynamic endurance wear, fuel limp mode, and pit speed-limiter on top of the tuned car setup.
+function applyDynamicRaceModifiers(
+  powerScale: float,
+  frontGripScale: float,
+  rearGripScale: float,
+  force: boolean,
+  elapsedMs: float
+): void {
+  if (careerState.settings.replaySafeMode || activeRaceCarId == "") {
+    return;
+  }
+  const pScale: float = clampFloat(powerScale, 0.05, 2.0);
+  const fGrip: float = clampFloat(frontGripScale, 0.1, 2.0);
+  const rGrip: float = clampFloat(rearGripScale, 0.1, 2.0);
+  const delta: float =
+    Math.abs(pScale - lastDynPower) +
+    Math.abs(fGrip - lastDynFrontGrip) +
+    Math.abs(rGrip - lastDynRearGrip);
+  if (!force && (elapsedMs - lastDynSyncMs < 180.0 || delta < 0.004)) {
+    return;
+  }
+  const perf = evaluateCarPerf(activeRaceCarId);
+  if (perf == null) {
+    return;
+  }
+  const tune = getCarTune(activeRaceCarId);
+  const carPhys = composeCarPhysics(perf, tune, cachedBaseSetup, pScale, fGrip, rGrip);
+  lastDynPower = pScale;
+  lastDynFrontGrip = fGrip;
+  lastDynRearGrip = rGrip;
+  lastDynSyncMs = elapsedMs;
+  if (carPhys != null) {
+    const applied = setPhysics({ cars: [carPhys] });
+    if (applied.ok) {
+      racePhysicsApplied = true;
+    }
+  } else if (racePhysicsApplied) {
+    resetPhysics();
+    racePhysicsApplied = false;
+  }
+}
+
 function clearRaceTuning(): void {
   nosActiveInRace = false;
   nosBottlePct = 0.0;
   nosFiringLast = false;
   lastDrawnPct = -1;
+  activeRaceCarId = "";
+  cachedBaseSetup = null;
+  lastDynPower = 1.0;
+  lastDynFrontGrip = 1.0;
+  lastDynRearGrip = 1.0;
+  lastDynSyncMs = -1000.0;
   hide(NOS_HUD_ID);
-  resetPhysics();
+  if (racePhysicsApplied) {
+    racePhysicsApplied = false;
+    resetPhysics();
+  }
 }
 
 function buildNosHud(): void {
@@ -2002,6 +2589,547 @@ function tickNitrousFrame(deltaMs: float): void {
   }
   drawNosHud(firing);
   nosFiringLast = firing;
+}
+
+// === src/endurance.ts ===
+// Scripted Endurance Hall simulation for vanilla GT Beyond 0.7.0 (GTTS 1.8.0):
+// 4-wheel tyre wear & temp driven by live telemetry(0), virtual fuel tank, and manual S/F pit stops.
+
+
+
+
+
+
+
+
+
+
+const ENDURANCE_HUD_ID: string = "gtbc_endurance";
+const PIT_BUTTONS: Button[] = ["select", "triangle", "l", "r"];
+const PIT_BTN_LABELS: string[] = ["SEL", "TRI", "L", "R"];
+
+let endArmed: boolean = false;
+let endActive: boolean = false;
+let endWearRate: float = 1.0;
+let endFuelRate: float = 1.0;
+let endTire: TireGrade = "R1";
+let endIsRaceCar: boolean = false;
+
+let endPitPhase: string = "racing"; // "racing" | "requested" | "servicing"
+let endWear: float[] = [100.0, 100.0, 100.0, 100.0];
+let endTemp: float[] = [55.0, 55.0, 55.0, 55.0];
+let endFuelL: float = 65.0;
+let endFuelCapL: float = 65.0;
+let endFuelSeeded: boolean = false;
+let endPitTimerSec: float = 0.0;
+let endPitDurationSec: float = 8.0;
+let endPitStartFuel: float = 0.0;
+let endPitStartWear: float[] = [100.0, 100.0, 100.0, 100.0];
+let endPitBtnDown: boolean = false;
+let endFuelAtLapStart: float = 65.0;
+let endFuelPerLap: float = 0.0;
+let endLapCount: int = 0;
+let endElapsedMs: float = 0.0;
+let endLastHudMs: float = -1000.0;
+let endLastHudSig: string = "";
+let endLowFuelWarned: boolean = false;
+let endOutFlashSec: float = 0.0;
+
+// Pre-allocated HUD (10 shapes total).
+const endHudBg: RectShape = { shape: "rect", x: 372.0, y: 158.0, width: 98.0, height: 66.0, colour: "#00000090" };
+const endTyreBars: RectShape[] = [
+  { shape: "rect", x: 378.0, y: 172.0, width: 6.0, height: 24.0, colour: "#40c040" },
+  { shape: "rect", x: 386.0, y: 172.0, width: 6.0, height: 24.0, colour: "#40c040" },
+  { shape: "rect", x: 394.0, y: 172.0, width: 6.0, height: 24.0, colour: "#40c040" },
+  { shape: "rect", x: 402.0, y: 172.0, width: 6.0, height: 24.0, colour: "#40c040" },
+];
+const endFuelBg: RectShape = { shape: "rect", x: 416.0, y: 173.0, width: 48.0, height: 7.0, colour: "#1a2838" };
+const endFuelFill: RectShape = { shape: "rect", x: 416.0, y: 173.0, width: 48.0, height: 7.0, colour: "#40c040" };
+const endHeadText: TextShape = { shape: "text", x: 378.0, y: 161.0, text: "TYRES", size: 8, colour: "#c6d8e8", align: "left" };
+const endFuelText: TextShape = { shape: "text", x: 416.0, y: 184.0, text: "F 65L", size: 8, colour: "#e8f2ff", align: "left" };
+const endStatusText: TextShape = { shape: "text", x: 378.0, y: 204.0, text: "PIT: TRI", size: 8, colour: "#c6d8e8", align: "left" };
+const endHudShapes: (RectShape | TextShape)[] = [
+  endHudBg,
+  endTyreBars[0],
+  endTyreBars[1],
+  endTyreBars[2],
+  endTyreBars[3],
+  endFuelBg,
+  endFuelFill,
+  endHeadText,
+  endFuelText,
+  endStatusText,
+];
+
+function endClamp(v: float, lo: float, hi: float): float {
+  if (v != v) {
+    return lo;
+  }
+  if (v < lo) {
+    return lo;
+  }
+  if (v > hi) {
+    return hi;
+  }
+  return v;
+}
+
+function compoundWearMult(tire: TireGrade): float {
+  switch (tire) {
+    case "N1":
+      return 0.65;
+    case "N2":
+      return 0.72;
+    case "N3":
+      return 0.8;
+    case "S1":
+      return 0.9;
+    case "S2":
+      return 1.02;
+    case "S3":
+      return 1.15;
+    case "R1":
+      return 1.15;
+    case "R2":
+      return 1.35;
+    case "R3":
+      return 1.55;
+  }
+  return 1.0;
+}
+
+// Piecewise linear grip curve matching the GT Beyond endurance spec, with cold/overheat tyre temp scaling.
+function enduranceWearGrip(wearPct: float, tempC: float): float {
+  const w: float = endClamp(wearPct, 0.0, 100.0);
+  let grip: float = 1.0;
+  if (w >= 70.0) {
+    grip = 1.0;
+  } else if (w >= 30.0) {
+    grip = 0.84 + ((w - 30.0) / 40.0) * 0.16;
+  } else {
+    grip = 0.58 + (w / 30.0) * 0.26;
+  }
+  let tempMod: float = 1.0;
+  if (tempC < 65.0) {
+    tempMod = 0.95 + (endClamp(tempC, 25.0, 65.0) - 25.0) / 40.0 * 0.05;
+  } else if (tempC > 112.0) {
+    tempMod = 1.0 - (endClamp(tempC, 112.0, 150.0) - 112.0) / 38.0 * 0.07;
+  }
+  return grip * tempMod;
+}
+
+function wearColour(pct: float): string {
+  if (pct >= 70.0) {
+    return "#40c040";
+  }
+  if (pct >= 40.0) {
+    return "#e8c820";
+  }
+  if (pct >= 20.0) {
+    return "#ff8420";
+  }
+  return "#e83830";
+}
+
+function resetEnduranceRuntime(): void {
+  endActive = false;
+  endPitPhase = "racing";
+  endWear = [100.0, 100.0, 100.0, 100.0];
+  endTemp = [55.0, 55.0, 55.0, 55.0];
+  endFuelCapL = endIsRaceCar ? 100.0 : 65.0;
+  endFuelL = endFuelCapL;
+  endFuelSeeded = false;
+  endPitTimerSec = 0.0;
+  endPitDurationSec = 8.0;
+  endPitStartFuel = endFuelCapL;
+  endPitStartWear = [100.0, 100.0, 100.0, 100.0];
+  endPitBtnDown = false;
+  endFuelAtLapStart = endFuelCapL;
+  endFuelPerLap = 0.0;
+  endLapCount = 0;
+  endElapsedMs = 0.0;
+  endLastHudMs = -1000.0;
+  endLastHudSig = "";
+  endLowFuelWarned = false;
+  endOutFlashSec = 0.0;
+}
+
+function armEnduranceForRace(round: RoundDef, isEnduranceHall: boolean, carId: string): void {
+  const wants: boolean = round.endurance == true || isEnduranceHall;
+  endArmed = wants;
+  endWearRate = round.wearRate != null ? round.wearRate : 1.0;
+  endFuelRate = round.fuelRate != null ? round.fuelRate : 1.0;
+  const spec = carId != "" ? carSpec(carId) : null;
+  endIsRaceCar = spec != null && spec.ok && spec.value.category >= 2;
+  if (carId != "") {
+    endTire = getCarTune(carId).tire;
+  } else {
+    endTire = "R1";
+  }
+}
+
+function isEnduranceNeeded(): boolean {
+  return endActive && careerState.settings.enableEnduranceSim && !careerState.settings.replaySafeMode;
+}
+
+function startEnduranceOnGrid(): void {
+  resetEnduranceRuntime();
+  if (!endArmed || !careerState.settings.enableEnduranceSim || careerState.settings.replaySafeMode) {
+    return;
+  }
+  endActive = true;
+  endHeadText.text = text("endHudTyres");
+  drawEnduranceHud(true);
+}
+
+function clearEndurance(): void {
+  endArmed = false;
+  resetEnduranceRuntime();
+  hide(ENDURANCE_HUD_ID);
+}
+
+function enduranceSnapshot(): {
+  active: boolean;
+  pitPhase: string;
+  wear: float[];
+  tempC: float[];
+  fuelL: float;
+  fuelCapL: float;
+  lapsLeft: float;
+} {
+  const lapsLeft: float = endFuelPerLap > 0.2 ? endFuelL / endFuelPerLap : 99.0;
+  return {
+    active: endActive,
+    pitPhase: endPitPhase,
+    wear: endWear.slice(),
+    tempC: endTemp.slice(),
+    fuelL: endFuelL,
+    fuelCapL: endFuelCapL,
+    lapsLeft,
+  };
+}
+
+function drawEnduranceHud(force: boolean): void {
+  if (!endActive) {
+    return;
+  }
+  if (!force && endElapsedMs - endLastHudMs < 190.0) {
+    return;
+  }
+  const fuelPct: float = endFuelCapL > 0.0 ? endClamp(endFuelL / endFuelCapL, 0.0, 1.0) : 0.0;
+  const pitIdx: int = careerState.settings.pitButton >= 0 && careerState.settings.pitButton < PIT_BTN_LABELS.length
+    ? careerState.settings.pitButton
+    : 1;
+  const fuelInt: int = Math.round(endFuelL);
+  let lapsNote: string = "";
+  if (endFuelPerLap > 0.2) {
+    const est: int = Math.floor(endFuelL / endFuelPerLap);
+    lapsNote = ` ${est}L`;
+  }
+  const fLine: string = `${fuelInt}L${lapsNote}`;
+  let sLine: string = "";
+  let sCol: string = "#c6d8e8";
+  if (endPitPhase == "servicing") {
+    sLine = text("endPitSvc", [`${Math.ceil(endPitTimerSec)}`]);
+    sCol = "#ffe070";
+  } else if (endPitPhase == "requested") {
+    sLine = text("endPitReq");
+    sCol = "#ffbb33";
+  } else if (endOutFlashSec > 0.0) {
+    sLine = text("endPitOut");
+    sCol = "#60f080";
+  } else if (endFuelL <= 0.0) {
+    sLine = text("endLowFuel");
+    sCol = "#ff4840";
+  } else {
+    sLine = text("endPitHint", [PIT_BTN_LABELS[pitIdx]]);
+  }
+
+  const sig: string = `${Math.round(endWear[0])},${Math.round(endWear[1])},${Math.round(endWear[2])},${Math.round(endWear[3])}|${fLine}|${sLine}`;
+  if (!force && sig == endLastHudSig) {
+    return;
+  }
+  endLastHudSig = sig;
+  endLastHudMs = endElapsedMs;
+
+  for (let i = 0; i < 4; i++) {
+    const h: float = Math.max(1.0, (endClamp(endWear[i], 0.0, 100.0) / 100.0) * 24.0);
+    endTyreBars[i].height = h;
+    endTyreBars[i].y = 196.0 - h;
+    endTyreBars[i].colour = wearColour(endWear[i]);
+  }
+  endFuelFill.width = Math.max(1.0, fuelPct * 48.0);
+  endFuelFill.colour = fuelPct <= 0.12 ? "#e83830" : fuelPct <= 0.25 ? "#ff9820" : "#40c040";
+  endFuelText.text = fLine;
+  endStatusText.text = sLine;
+  endStatusText.colour = sCol;
+  show(ENDURANCE_HUD_ID, endHudShapes);
+}
+
+function enduranceOnLap(carIndex: int, replay: boolean): void {
+  if (!endActive || replay || carIndex != 0) {
+    return;
+  }
+  endLapCount = endLapCount + 1;
+  if (endPitPhase != "servicing" && endFuelAtLapStart > endFuelL) {
+    const used: float = endFuelAtLapStart - endFuelL;
+    if (used > 0.2) {
+      endFuelPerLap = endFuelPerLap > 0.2 ? endFuelPerLap * 0.6 + used * 0.4 : used;
+    }
+  }
+  endFuelAtLapStart = endFuelL;
+
+  if (endPitPhase == "requested") {
+    const missingFrac: float = endFuelCapL > 0.0 ? endClamp(1.0 - endFuelL / endFuelCapL, 0.0, 1.0) : 0.0;
+    endPitDurationSec = endClamp(6.0 + 3.0 * missingFrac, 6.0, 9.0);
+    endPitTimerSec = endPitDurationSec;
+    endPitStartFuel = endFuelL;
+    endPitStartWear = endWear.slice();
+    endPitPhase = "servicing";
+    playSound("ok", 0.8);
+    message(text("pitServicingMsg"), 3.0);
+    const me = car(0);
+    const lim: float = me.ok && me.value.speedKmh > 60.0 ? 0.1 : 0.3;
+    applyDynamicRaceModifiers(lim, 1.0, 1.0, true, endElapsedMs);
+    drawEnduranceHud(true);
+  }
+}
+
+function tickEnduranceFrame(deltaMs: float, tel: CarTelemetry | nil): void {
+  if (!endActive) {
+    return;
+  }
+  if (!careerState.settings.enableEnduranceSim || careerState.settings.replaySafeMode) {
+    clearEndurance();
+    return;
+  }
+  const dtSec: float = endClamp(deltaMs / 1000.0, 0.0, 0.1);
+  endElapsedMs = endElapsedMs + dtSec * 1000.0;
+  if (endOutFlashSec > 0.0) {
+    endOutFlashSec = Math.max(0.0, endOutFlashSec - dtSec);
+  }
+
+  // Edge-triggered pit request button (also keyboard "p").
+  const btnIdx: int = careerState.settings.pitButton;
+  const pitBtn: Button = btnIdx >= 0 && btnIdx < PIT_BUTTONS.length ? PIT_BUTTONS[btnIdx] : "triangle";
+  const down: boolean = held(pitBtn) || key("p");
+  if (down && !endPitBtnDown && endPitPhase != "servicing") {
+    if (endPitPhase == "racing") {
+      endPitPhase = "requested";
+      playSound("ok", 0.75);
+      message(text("pitRequestedMsg"), 2.5);
+    } else {
+      endPitPhase = "racing";
+      playSound("cancel", 0.65);
+      message(text("pitCanceledMsg"), 2.0);
+    }
+    drawEnduranceHud(true);
+  }
+  endPitBtnDown = down;
+
+  // Seed virtual tank capacity from real telemetry once available.
+  if (!endFuelSeeded && tel != null) {
+    endFuelSeeded = true;
+    if (tel.fuel > 10.0) {
+      endFuelCapL = endClamp(tel.fuel, 40.0, 120.0);
+    } else {
+      endFuelCapL = endIsRaceCar ? 100.0 : 65.0;
+    }
+    endFuelL = endFuelCapL;
+    endFuelAtLapStart = endFuelCapL;
+  }
+
+  let powerScale: float = 1.0;
+  let frontGrip: float = 1.0;
+  let rearGrip: float = 1.0;
+  let phaseChanged: boolean = false;
+
+  if (endPitPhase == "servicing") {
+    endPitTimerSec = endPitTimerSec - dtSec;
+    const progress: float = endClamp(1.0 - endPitTimerSec / endPitDurationSec, 0.0, 1.0);
+    for (let i = 0; i < 4; i++) {
+      endWear[i] = endPitStartWear[i] + (100.0 - endPitStartWear[i]) * progress;
+      endTemp[i] = 75.0;
+    }
+    endFuelL = endPitStartFuel + (endFuelCapL - endPitStartFuel) * progress;
+    const speedKmh: float = tel != null ? tel.speed * 3.6 : 0.0;
+    powerScale = speedKmh > 60.0 ? 0.1 : 0.3;
+    if (endPitTimerSec <= 0.0) {
+      endPitPhase = "racing";
+      endWear = [100.0, 100.0, 100.0, 100.0];
+      endTemp = [75.0, 75.0, 75.0, 75.0];
+      endFuelL = endFuelCapL;
+      endFuelAtLapStart = endFuelCapL;
+      endLowFuelWarned = false;
+      endOutFlashSec = 2.5;
+      powerScale = 1.0;
+      phaseChanged = true;
+      playSound("coin", 0.85);
+      message(text("pitDoneMsg"), 2.5);
+    }
+  } else if (tel != null) {
+    const cMult: float = compoundWearMult(endTire);
+    const speedMs: float = Math.abs(tel.speed);
+    if (speedMs > 1.0) {
+      for (let i = 0; i < 4; i++) {
+        const w = tel.wheels[i];
+        const surfaceMult: float = w.surface == "tarmac" || w.surface == "kerb" ? 1.0 : 1.45;
+        const loadN: float = endClamp(w.wheelLoad, 0.0, 18000.0);
+        const stress: float = w.onGround
+          ? Math.abs(w.slipAngle) / 10.0 + Math.abs(w.slipRatio) + Math.max(w.used, 0.0) * 0.5
+          : 0.0;
+        const wearDelta: float = (loadN / 4000.0) * (0.04 + stress * 0.12) * cMult * surfaceMult * endWearRate * dtSec;
+        endWear[i] = Math.max(0.0, endWear[i] - wearDelta);
+        const targetTemp: float = w.onGround ? endClamp(55.0 + stress * 32.0 + (speedMs / 60.0) * 18.0, 35.0, 145.0) : 45.0;
+        endTemp[i] = endTemp[i] + (targetTemp - endTemp[i]) * Math.min(1.0, dtSec * 0.35);
+      }
+      // Virtual fuel burn scales with throttle, RPM, and event fuelRate.
+      const rpmNorm: float = endClamp(tel.rpm / 6500.0, 0.25, 1.5);
+      const thr: float = endClamp(tel.throttle, 0.0, 1.0);
+      const massNorm: float = tel.mass > 400.0 ? endClamp(tel.mass / 1200.0, 0.6, 1.6) : 1.0;
+      const burnLps: float = (0.025 + thr * 0.145 * rpmNorm) * massNorm * endFuelRate;
+      endFuelL = Math.max(0.0, endFuelL - burnLps * dtSec);
+    }
+
+    if (endFuelL <= 0.0) {
+      powerScale = 0.3;
+      if (!endLowFuelWarned) {
+        endLowFuelWarned = true;
+        phaseChanged = true;
+        message(text("endLowFuelMsg"), 3.5);
+      }
+    }
+
+    frontGrip = (enduranceWearGrip(endWear[0], endTemp[0]) + enduranceWearGrip(endWear[1], endTemp[1])) * 0.5;
+    rearGrip = (enduranceWearGrip(endWear[2], endTemp[2]) + enduranceWearGrip(endWear[3], endTemp[3])) * 0.5;
+  }
+
+  applyDynamicRaceModifiers(powerScale, frontGrip, rearGrip, phaseChanged, endElapsedMs);
+  drawEnduranceHud(phaseChanged);
+}
+
+// === src/telemetry_hud.ts ===
+// Toggleable read-only race telemetry HUD powered by GT Beyond 0.7.0 telemetry(0).
+// Works in races, Replay-Safe Mode, and replays (9 shapes max).
+
+
+
+const TELEM_HUD_ID: string = "gtbc_telemetry";
+
+let telemElapsedMs: float = 0.0;
+let telemLastDrawMs: float = -1000.0;
+let telemLastSig: string = "";
+
+const telemBg: RectShape = { shape: "rect", x: 10.0, y: 136.0, width: 112.0, height: 50.0, colour: "#00000088" };
+const telemBars: RectShape[] = [
+  { shape: "rect", x: 14.0, y: 140.0, width: 4.0, height: 22.0, colour: "#40c040" },
+  { shape: "rect", x: 20.0, y: 140.0, width: 4.0, height: 22.0, colour: "#40c040" },
+  { shape: "rect", x: 26.0, y: 140.0, width: 4.0, height: 22.0, colour: "#40c040" },
+  { shape: "rect", x: 32.0, y: 140.0, width: 4.0, height: 22.0, colour: "#40c040" },
+];
+const telemPowerText: TextShape = { shape: "text", x: 42.0, y: 139.0, text: "", size: 8, colour: "#ffffff", align: "left" };
+const telemGText: TextShape = { shape: "text", x: 42.0, y: 150.0, text: "", size: 8, colour: "#c8d8e8", align: "left" };
+const telemFuelText: TextShape = { shape: "text", x: 42.0, y: 161.0, text: "", size: 8, colour: "#c8f0c8", align: "left" };
+const telemStatusText: TextShape = { shape: "text", x: 14.0, y: 172.0, text: "", size: 8, colour: "#ffe070", align: "left" };
+const telemShapes: (RectShape | TextShape)[] = [
+  telemBg,
+  telemBars[0],
+  telemBars[1],
+  telemBars[2],
+  telemBars[3],
+  telemPowerText,
+  telemGText,
+  telemFuelText,
+  telemStatusText,
+];
+
+function telemUsedColour(used: float): string {
+  if (used < 0.8) {
+    return "#40c040";
+  }
+  if (used < 1.0) {
+    return "#e0c020";
+  }
+  return "#e04030";
+}
+
+function telemOneDec(v: float): string {
+  const n: int = Math.round(v * 10.0);
+  return `${n.toFloat() / 10.0}`;
+}
+
+function clearTelemetryHud(): void {
+  telemElapsedMs = 0.0;
+  telemLastDrawMs = -1000.0;
+  telemLastSig = "";
+  hide(TELEM_HUD_ID);
+}
+
+function tickTelemetryHud(deltaMs: float, tel: CarTelemetry | nil): void {
+  if (!careerState.settings.showTelemetryHud) {
+    if (telemLastSig != "") {
+      clearTelemetryHud();
+    }
+    return;
+  }
+  if (tel == null) {
+    return;
+  }
+  telemElapsedMs = telemElapsedMs + Math.max(deltaMs, 0.0);
+  if (telemElapsedMs - telemLastDrawMs < 90.0) {
+    return;
+  }
+
+  const nm: int = Math.round(tel.engineTorque);
+  const ps: int = Math.round(Math.max(0.0, (tel.engineTorque * tel.rpm) / 7023.5));
+  const gearStr: string = tel.gear == 0 ? "R" : `${tel.gear}`;
+  const line1: string = `${ps}PS ${nm}Nm G${gearStr}`;
+  const line2: string = `${telemOneDec(tel.gLat)}G ${telemOneDec(tel.gLong)}G`;
+  const line3: string = `F:${Math.round(tel.fuel)}L ${Math.round(tel.mass)}kg`;
+
+  let maxUsed: float = 0.0;
+  let maxDirt: float = 0.0;
+  for (let i = 0; i < 4; i++) {
+    const w = tel.wheels[i];
+    if (w.used > maxUsed) {
+      maxUsed = w.used;
+    }
+    if (w.dirt > maxDirt) {
+      maxDirt = w.dirt;
+    }
+  }
+  const locked: boolean = (tel.diffRear != null && tel.diffRear.locked) || (tel.diffFront != null && tel.diffFront.locked);
+  let line4: string = `${text("telGrip")} ${Math.round(Math.min(maxUsed, 1.5) * 100.0)}%`;
+  let col4: string = "#c8d8e8";
+  if (locked) {
+    line4 = text("telDiffLock");
+    col4 = "#ffe070";
+  } else if (maxDirt > 0.25) {
+    line4 = text("telDirt");
+    col4 = "#ff9944";
+  }
+
+  const sig: string = `${line1}|${line2}|${line3}|${line4}`;
+  if (sig == telemLastSig) {
+    return;
+  }
+  telemLastSig = sig;
+  telemLastDrawMs = telemElapsedMs;
+
+  for (let i = 0; i < 4; i++) {
+    const used: float = Math.max(tel.wheels[i].used, 0.0);
+    const frac: float = Math.min(used, 1.0);
+    const h: float = Math.max(1.0, frac * 22.0);
+    telemBars[i].height = h;
+    telemBars[i].y = 162.0 - h;
+    telemBars[i].colour = telemUsedColour(used);
+  }
+  telemPowerText.text = line1;
+  telemGText.text = line2;
+  telemFuelText.text = line3;
+  telemStatusText.text = line4;
+  telemStatusText.colour = col4;
+  show(TELEM_HUD_ID, telemShapes);
 }
 
 // === src/used_cars.ts ===
@@ -2348,6 +3476,10 @@ function rId(id: string, course: string, laps: int, mood?: SceneMood, aiSkill?: 
   return { id, course, laps, mood, aiSkill };
 }
 
+function rEnd(course: string, laps: int, mood: SceneMood, wearRate: float, fuelRate: float): RoundDef {
+  return { id: `${course}_${laps}`, course, laps, mood, endurance: true, wearRate, fuelRate };
+}
+
 function makeEvent(
   num: int,
   id: string,
@@ -2592,29 +3724,29 @@ function getAllStaticEvents(): EventDef[] {
   // 5. ENDURANCE HALL (12 Events - Scaled v1 + Scene Atmosphere)
   // =========================================================================
   e.push(makeEvent(48, "end_gv300", "Grand Valley 300km", "GT3-5", "endurance", "super",
-    { maxPP: 620, maxTire: "R1" }, 150000, 0, "fixed", [r("grandvalley_ps2", 20, "sunset")], "sauber_mercedes_c9_89", undefined, undefined, "endurance"));
+    { maxPP: 620, maxTire: "R1" }, 150000, 0, "fixed", [rEnd("grandvalley_ps2", 20, "sunset", 1.25, 1.15)], "sauber_mercedes_c9_89", undefined, undefined, "endurance"));
   e.push(makeEvent(49, "end_laguna200", "Laguna Seca 200 Miles", "GT3-5", "endurance", "super",
-    { maxPP: 600, maxTire: "S3", roadOnly: true }, 160000, 0, "fixed", [r("laguna_ps2", 25, "sunset")], "gt40_race_69", undefined, undefined, "endurance"));
+    { maxPP: 600, maxTire: "S3", roadOnly: true }, 160000, 0, "fixed", [rEnd("laguna_ps2", 25, "sunset", 1.25, 1.15)], "gt40_race_69", undefined, undefined, "endurance"));
   e.push(makeEvent(50, "end_roadster", "Roadster Endurance (Tsukuba)", "GT3-5", "endurance", "super",
-    { maxPP: 430, maxTire: "S1", nameContains: ["mx-5", "roadster", "miata"] }, 120000, 0, "fixed", [r("tsukuba_ps2", 25, "overcast")], "rx7_lm_race_00", undefined, undefined, "endurance"));
+    { maxPP: 430, maxTire: "S1", nameContains: ["mx-5", "roadster", "miata"] }, 120000, 0, "fixed", [rEnd("tsukuba_ps2", 25, "overcast", 1.25, 1.15)], "rx7_lm_race_00", undefined, undefined, "endurance"));
   e.push(makeEvent(51, "end_tokyo300", "Tokyo R246 300km", "GT3-4", "endurance", "super",
-    { maxPP: 640, maxTire: "R1" }, 175000, 0, "fixed", [r("akasaka_ps2", 20, "twilight")], "fto_lm_race_00", undefined, undefined, "endurance"));
+    { maxPP: 640, maxTire: "R1" }, 175000, 0, "fixed", [rEnd("akasaka_ps2", 20, "twilight", 1.25, 1.15)], "fto_lm_race_00", undefined, undefined, "endurance"));
   e.push(makeEvent(52, "end_speedway150", "Super Speedway 150 Miles", "GT3-4", "endurance", "super",
-    { maxPP: 720, maxTire: "R2" }, 180000, 0, "fixed", [r("oval_ps2", 35, "sunset")], "nsx_r_02", undefined, undefined, "endurance"));
+    { maxPP: 720, maxTire: "R2" }, 180000, 0, "fixed", [rEnd("oval_ps2", 35, "sunset", 1.15, 1.05)], "nsx_r_02", undefined, undefined, "endurance"));
   e.push(makeEvent(53, "end_elcap200", "El Capitan 200 Miles", "GT4", "endurance", "super",
-    { maxPP: 610, maxTire: "S3", roadOnly: true }, 200000, 0, "fixed", [r("yosemite_ps2", 22, "sunset")], "minolta_toyota_88cv_89", undefined, undefined, "endurance"));
+    { maxPP: 610, maxTire: "S3", roadOnly: true }, 200000, 0, "fixed", [rEnd("yosemite_ps2", 22, "sunset", 1.25, 1.15)], "minolta_toyota_88cv_89", undefined, undefined, "endurance"));
   e.push(makeEvent(54, "end_ny200", "New York 200 Miles", "GT4", "endurance", "super",
-    { maxPP: 590, maxTire: "S3", roadOnly: true }, 185000, 0, "fixed", [r("newyork_ps2", 22, "twilight")], "charger_superbee_426_hemi_71", undefined, undefined, "endurance"));
+    { maxPP: 590, maxTire: "S3", roadOnly: true }, 185000, 0, "fixed", [rEnd("newyork_ps2", 22, "twilight", 1.25, 1.15)], "charger_superbee_426_hemi_71", undefined, undefined, "endurance"));
   e.push(makeEvent(55, "end_infineon", "Infineon World Sports Car", "GT4", "endurance", "super",
-    { maxPP: 750, maxTire: "R3" }, 220000, 0, "fixed", [r("infineon_ps2", 22, "sunset")], "ford_gt_concept_gulf_02", undefined, undefined, "endurance"));
+    { maxPP: 750, maxTire: "R3" }, 220000, 0, "fixed", [rEnd("infineon_ps2", 22, "sunset", 1.25, 1.15)], "ford_gt_concept_gulf_02", undefined, undefined, "endurance"));
   e.push(makeEvent(56, "end_suzuka1000", "Suzuka 1000km", "GT4-5", "endurance", "super",
-    { maxPP: 650, maxTire: "R1" }, 240000, 0, "fixed", [r("suzuka_ps2", 20, "twilight")], "storm_v12_race_99", undefined, undefined, "endurance"));
+    { maxPP: 650, maxTire: "R1" }, 240000, 0, "fixed", [rEnd("suzuka_ps2", 20, "twilight", 1.25, 1.15)], "storm_v12_race_99", undefined, undefined, "endurance"));
   e.push(makeEvent(57, "end_motegi8h", "Motegi 8 Hours Endurance", "GT4", "endurance", "super",
-    { maxPP: 620, maxTire: "R1" }, 210000, 0, "fixed", [r("motegi_ps2", 22, "sunset")], "nsx_r_01", undefined, undefined, "endurance"));
+    { maxPP: 620, maxTire: "R1" }, 210000, 0, "fixed", [rEnd("motegi_ps2", 22, "sunset", 1.25, 1.15)], "nsx_r_01", undefined, undefined, "endurance"));
   e.push(makeEvent(58, "end_nurb24h", "Nurburgring 24 Hours", "GT4-6", "endurance", "super",
-    { maxPP: 700, maxTire: "R2" }, 400000, 0, "fixed", [r("nurburgring_ps2", 6, "night")], "formula_gran_turismo_04", undefined, undefined, "endurance"));
+    { maxPP: 700, maxTire: "R2" }, 400000, 0, "fixed", [rEnd("nurburgring_ps2", 6, "night", 2.2, 2.0)], "formula_gran_turismo_04", undefined, undefined, "endurance"));
   e.push(makeEvent(59, "end_lemans24h", "24 Hours of Le Mans", "GT4-6", "endurance", "super",
-    { maxPP: 800, maxTire: "R3" }, 500000, 0, "roulette", [r("sarthe_ps2", 10, "night")], undefined,
+    { maxPP: 800, maxTire: "R3" }, 500000, 0, "roulette", [rEnd("sarthe_ps2", 10, "night", 1.8, 1.7)], undefined,
     ["r8_race_01", "exp_speed8_03", "pescarolo_c60_05", "gt_one_race_exxon_99"], undefined, "endurance"));
 
   // =========================================================================
@@ -3115,16 +4247,51 @@ function plainCredits(amount: int): string {
 
 
 
+
 // courses() of GTTS 1.3.0 gives this one with a broken "ô".
 const courseNames: { [courseId: string]: string } = { montecarlo_ps2: "Côte d'Azur" };
+let courseCache: CourseInfo[] | nil = null;
+
+function allCourses(): CourseInfo[] {
+  if (courseCache == null) {
+    const res = courses();
+    courseCache = res.ok ? res.value : [];
+  }
+  return courseCache;
+}
+
+function resetCourseCache(): void {
+  courseCache = null;
+}
+
+// Resolves optional custom .gttrack (futureCourse) and timeOfDay against loaded courses().
+function resolveRoundCourse(round: RoundDef): { courseId: string; timeOfDay?: string } {
+  const list = allCourses();
+  let chosen: CourseInfo | nil = null;
+  if (round.futureCourse != null && round.futureCourse != "") {
+    chosen = list.find((each) => each.courseId == round.futureCourse) ?? null;
+  }
+  const courseId: string = chosen != null ? chosen.courseId : round.course;
+  if (chosen == null) {
+    chosen = list.find((each) => each.courseId == courseId) ?? null;
+  }
+  let timeOfDay: string | undefined = undefined;
+  if (round.timeOfDay != null && round.timeOfDay != "" && chosen != null && chosen.timesOfDay != null) {
+    const match = chosen.timesOfDay.find((t) => t.id == round.timeOfDay);
+    if (match != null) {
+      timeOfDay = match.id;
+    }
+  }
+  return { courseId, timeOfDay };
+}
 
 function courseName(round: RoundDef): string {
-  if (courseNames[round.course] == null) {
-    const all = courses();
-    const course = all.ok ? all.value.find((each) => each.courseId == round.course) : null;
-    courseNames[round.course] = course == null ? round.course : course.reverse ? text("courseReverse", [course.name]) : course.name;
+  const resolved = resolveRoundCourse(round);
+  if (courseNames[resolved.courseId] == null) {
+    const course = allCourses().find((each) => each.courseId == resolved.courseId) ?? null;
+    courseNames[resolved.courseId] = course == null ? resolved.courseId : course.reverse ? text("courseReverse", [course.name]) : course.name;
   }
-  return courseNames[round.course];
+  return courseNames[resolved.courseId];
 }
 
 function lapsText(round: RoundDef): string {
@@ -3371,13 +4538,16 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
   modLaunchActive = true;
 
   const isLoaner: boolean = ev.loanerCar != null && ev.loanerCar != "";
+  const resolved = resolveRoundCourse(round);
   const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(playerCar);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(playerCar);
+  armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : playerCar);
 
   // Challenge-based Special Events & Bounties (Time Attack / Speed Trial)
   if (round.goalKind != null && round.goalValue != null) {
     const res = launchChallenge({
-      courseId: round.course,
+      courseId: resolved.courseId,
+      timeOfDay: resolved.timeOfDay,
       carId: isLoaner ? ev.loanerCar : undefined,
       goal: { kind: round.goalKind, value: round.goalValue },
       laps: round.laps,
@@ -3388,6 +4558,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
     });
     if (!res.ok) {
       modLaunchActive = false;
+      clearEndurance();
       onError(res.message);
       return;
     }
@@ -3400,7 +4571,8 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
   const opponents = buildOpponentsForEvent(ev, round);
   const prizes = scaledPrizes(ev.basePrize);
   const res = launchRace({
-    courseId: round.course,
+    courseId: resolved.courseId,
+    timeOfDay: resolved.timeOfDay,
     laps: round.laps,
     opponents,
     prizes,
@@ -3413,6 +4585,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
   });
   if (!res.ok) {
     modLaunchActive = false;
+    clearEndurance();
     onError(res.message);
     return;
   }
@@ -3422,6 +4595,7 @@ function launchSingleRound(ev: EventDef, roundIndex: int, onError: (msg: string)
 
 function onSingleFinished(ev: EventDef, round: RoundDef, result: RaceResult, manualPayout: boolean): void {
   modLaunchActive = false;
+  clearEndurance();
   clearRaceTuning();
   clearSceneAfterRace();
 
@@ -3550,11 +4724,14 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
 
   const opponents = buildOpponentsForEvent(ev, round, activeChamp.aiCars);
   const prizes = scaledPrizes(ev.basePrize);
+  const resolved = resolveRoundCourse(round);
   const playerSetup = isLoaner ? undefined : buildPlayerSetupForCar(activeChamp.carId);
   const playerPhysics = isLoaner ? undefined : buildPlayerPhysicsForCar(activeChamp.carId);
+  armEnduranceForRace(round, ev.hall == "endurance", isLoaner ? "" : activeChamp.carId);
 
   const res = launchRace({
-    courseId: round.course,
+    courseId: resolved.courseId,
+    timeOfDay: resolved.timeOfDay,
     laps: round.laps,
     opponents,
     prizes,
@@ -3567,6 +4744,7 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
   });
   if (!res.ok) {
     modLaunchActive = false;
+    clearEndurance();
     onError(res.message);
     return;
   }
@@ -3576,6 +4754,7 @@ function launchNextChampionshipRound(onError: (msg: string) => void): void {
 
 function onChampionshipRoundFinished(ev: EventDef, round: RoundDef, result: RaceResult): void {
   modLaunchActive = false;
+  clearEndurance();
   clearRaceTuning();
   clearSceneAfterRace();
 
@@ -4617,9 +5796,171 @@ function openOrderPage(): void {
   }
 }
 
+// === src/pro_setup_page.ts ===
+// Pro Setup sub-page using GT Beyond 0.7.0 (GTTS 1.8.0) real suspension, differential, and tyre sliders.
+
+
+
+
+
+
+const TYRE_MODES: TyreModelMode[] = ["game", "smooth", "magic"];
+
+let proPageId: string = "";
+
+function clampSlider(v: float, lo: float, hi: float): float {
+  if (v != v) {
+    return lo;
+  }
+  if (v < lo) {
+    return lo;
+  }
+  if (v > hi) {
+    return hi;
+  }
+  return v;
+}
+
+function proSlider(
+  id: string,
+  label: string,
+  help: string,
+  min: float,
+  max: float,
+  step: float,
+  value: float,
+  unit: string,
+  disabled: boolean,
+  apply: (v: float) => void
+): PageItem {
+  return {
+    kind: "slider",
+    id,
+    text: label,
+    help,
+    min,
+    max,
+    step,
+    value: clampSlider(value, min, max),
+    unit,
+    disabled,
+    onChange: (ev: SliderEvent): void => {
+      apply(ev.value);
+      saveTunes();
+    },
+  };
+}
+
+function openProSetupPage(carId: string): void {
+  const tune = getCarTune(carId);
+  const pro = ensureProSetup(tune);
+  const spec = carSpec(carId);
+  const hasSportsSusp: boolean = tune.suspension >= 1;
+  const hasCustomSusp: boolean = tune.suspension >= 2;
+  const isAwd: boolean = spec.ok && spec.value.drivetrain == "4WD";
+  const modelIdx: int = pro.tyreModel == "magic" ? 2 : pro.tyreModel == "smooth" ? 1 : 0;
+
+  const items: PageItem[] = [
+    { kind: "heading", text: text("proHeadTyres") },
+    {
+      kind: "choice",
+      id: "pro_tyre_model",
+      text: text("proTyreModel"),
+      help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proTyreModelHelp"),
+      options: [text("tyreModelGame"), text("tyreModelSmooth"), text("tyreModelMagic")],
+      index: modelIdx,
+      onChange: (ev): void => {
+        pro.tyreModel = ev.index >= 0 && ev.index < TYRE_MODES.length ? TYRE_MODES[ev.index] : "game";
+        saveTunes();
+      },
+    },
+    { kind: "heading", text: text("proHeadSusp") },
+    proSlider("pro_spring_f", text("proSpringF"), text(hasSportsSusp ? "proSpringHelp" : "proNeedSports"), 0.6, 2.0, 0.05, pro.frontSpringMult, " x", !hasSportsSusp, (v: float): void => {
+      pro.frontSpringMult = v;
+    }),
+    proSlider("pro_spring_r", text("proSpringR"), text(hasSportsSusp ? "proSpringHelp" : "proNeedSports"), 0.6, 2.0, 0.05, pro.rearSpringMult, " x", !hasSportsSusp, (v: float): void => {
+      pro.rearSpringMult = v;
+    }),
+    proSlider("pro_height_f", text("proHeightF"), text(hasSportsSusp ? "proHeightHelp" : "proNeedSports"), -40.0, 40.0, 5.0, pro.frontRideHeightMm, " mm", !hasSportsSusp, (v: float): void => {
+      pro.frontRideHeightMm = v;
+    }),
+    proSlider("pro_height_r", text("proHeightR"), text(hasSportsSusp ? "proHeightHelp" : "proNeedSports"), -40.0, 40.0, 5.0, pro.rearRideHeightMm, " mm", !hasSportsSusp, (v: float): void => {
+      pro.rearRideHeightMm = v;
+    }),
+    proSlider("pro_camber_f", text("proCamberF"), text(hasSportsSusp ? "proCamberHelp" : "proNeedSports"), -6.0, 0.0, 0.5, pro.frontCamber, " deg", !hasSportsSusp, (v: float): void => {
+      pro.frontCamber = v;
+    }),
+    proSlider("pro_camber_r", text("proCamberR"), text(hasSportsSusp ? "proCamberHelp" : "proNeedSports"), -6.0, 0.0, 0.5, pro.rearCamber, " deg", !hasSportsSusp, (v: float): void => {
+      pro.rearCamber = v;
+    }),
+    proSlider("pro_damp_f", text("proDampF"), text(hasCustomSusp ? "proDampHelp" : "proNeedCustom"), 0.0, 1.8, 0.1, pro.frontDampingRatio, "", !hasCustomSusp, (v: float): void => {
+      pro.frontDampingRatio = v;
+    }),
+    proSlider("pro_damp_r", text("proDampR"), text(hasCustomSusp ? "proDampHelp" : "proNeedCustom"), 0.0, 1.8, 0.1, pro.rearDampingRatio, "", !hasCustomSusp, (v: float): void => {
+      pro.rearDampingRatio = v;
+    }),
+    proSlider("pro_toe_f", text("proToeF"), text(hasCustomSusp ? "proToeHelp" : "proNeedCustom"), -1.0, 1.0, 0.1, pro.frontToe, " deg", !hasCustomSusp, (v: float): void => {
+      pro.frontToe = v;
+    }),
+    proSlider("pro_toe_r", text("proToeR"), text(hasCustomSusp ? "proToeHelp" : "proNeedCustom"), -1.0, 1.0, 0.1, pro.rearToe, " deg", !hasCustomSusp, (v: float): void => {
+      pro.rearToe = v;
+    }),
+    { kind: "heading", text: text("proHeadDiff") },
+    proSlider("pro_lsd_preload", text("proLsdPreload"), text(hasCustomSusp ? "proLsdHelp" : "proNeedCustom"), 0.0, 200.0, 10.0, pro.lsdPreload, " Nm", !hasCustomSusp, (v: float): void => {
+      pro.lsdPreload = v;
+    }),
+    proSlider("pro_lsd_accel", text("proLsdAccel"), text(hasCustomSusp ? "proLsdHelp" : "proNeedCustom"), 0.0, 100.0, 5.0, pro.lsdAccel, " %", !hasCustomSusp, (v: float): void => {
+      pro.lsdAccel = v;
+    }),
+    proSlider("pro_lsd_decel", text("proLsdDecel"), text(hasCustomSusp ? "proLsdHelp" : "proNeedCustom"), 0.0, 100.0, 5.0, pro.lsdDecel, " %", !hasCustomSusp, (v: float): void => {
+      pro.lsdDecel = v;
+    }),
+  ];
+
+  if (isAwd) {
+    items.push(
+      proSlider("pro_centre_split", text("proCentreSplit"), text(hasCustomSusp ? "proCentreHelp" : "proNeedCustom"), 0.0, 80.0, 5.0, pro.centreTorqueSplit, " %", !hasCustomSusp, (v: float): void => {
+        pro.centreTorqueSplit = v;
+      })
+    );
+  }
+
+  items.push({
+    kind: "button",
+    id: "pro_reset",
+    text: text("proReset"),
+    help: text("proResetHelp"),
+    onPress: (): void => {
+      tune.proSetup = defaultProSetup();
+      saveTunes();
+      playSound("ok", 0.7);
+      if (proPageId != "") {
+        closePage(proPageId);
+        proPageId = "";
+      }
+      openProSetupPage(carId);
+    },
+  });
+
+  const sub: string = spec.ok ? `${spec.value.name} (${tune.tire})` : carId;
+  const opened = openPage({
+    title: text("proTitle"),
+    subtitle: sub.length > 60 ? sub.slice(0, 60) : sub,
+    background: "menu",
+    help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proHelp"),
+    car: { carId, colour: drivenColour(carId) },
+    items,
+  });
+  if (opened.ok) {
+    proPageId = opened.value;
+  }
+}
+
 // === src/tuning_page.ts ===
 // The Tuning Shop: the car turning on the left, its figures on the right, and below a field for each kind of part. The
 // fields open like the game's pull-down lists.
+
+
 
 
 
@@ -4782,11 +6123,47 @@ function fieldsOf(carId: string): Field[] {
             setPartEquipped(tune, part, false);
           }
         }
+        tune.proSetup = defaultProSetup();
         saveTunes();
         playSound("ok", 0.7);
         afterWork("");
       },
     }],
+  });
+  const pro = ensureProSetup(tune);
+  const proValue: string =
+    pro.tyreModel == "magic"
+      ? text("tyreModelMagic")
+      : pro.tyreModel == "smooth"
+        ? text("tyreModelSmooth")
+        : hasCustomProSetup(pro)
+          ? text("partsTuned")
+          : text("partStock");
+  out.push({
+    label: text("field_pro"),
+    value: proValue,
+    help: careerState.settings.replaySafeMode ? text("proReplaySafeWarn") : text("proFieldHelp"),
+    choices: [
+      {
+        label: text("proOpen"),
+        help: text("proFieldHelp"),
+        pick: (): void => {
+          openField = -1;
+          refreshTuning("f15");
+          openProSetupPage(carId);
+        },
+      },
+      {
+        label: text("proReset"),
+        help: text("proResetHelp"),
+        pick: (): void => {
+          tune.proSetup = defaultProSetup();
+          saveTunes();
+          playSound("ok", 0.7);
+          afterWork("");
+        },
+      },
+    ],
   });
   return out;
 }
@@ -5193,9 +6570,10 @@ function openActiveChampPage(): void {
 // =========================================================================
 function openSettingsPage(): void {
   const s = careerState.settings;
+  const stepsIndex: int = s.physicsSteps == 4 ? 2 : s.physicsSteps == 2 ? 1 : 0;
   openPage({
     title: text("settingsTitle"),
-    subtitle: "GT Beyond Career v0.3.0",
+    subtitle: "GT Beyond Career v0.4.0",
     background: "menu",
     help: text("settingsHelp"),
     items: [
@@ -5212,6 +6590,63 @@ function openSettingsPage(): void {
         },
       },
       { kind: "heading", text: text("setRace") },
+      {
+        kind: "toggle",
+        id: "set_replay_safe",
+        text: text("setReplaySafe"),
+        help: text("setReplaySafeHelp"),
+        on: s.replaySafeMode,
+        onChange: (ev): void => {
+          s.replaySafeMode = ev.on;
+          saveCareer();
+        },
+      },
+      {
+        kind: "choice",
+        id: "set_steps",
+        text: text("setSteps"),
+        help: text("setStepsHelp"),
+        options: ["1x", "2x", "4x"],
+        index: stepsIndex,
+        onChange: (ev): void => {
+          s.physicsSteps = ev.index == 2 ? 4 : ev.index == 1 ? 2 : 1;
+          saveCareer();
+        },
+      },
+      {
+        kind: "toggle",
+        id: "set_endurance",
+        text: text("setEndurance"),
+        help: text("setEnduranceHelp"),
+        on: s.enableEnduranceSim,
+        onChange: (ev): void => {
+          s.enableEnduranceSim = ev.on;
+          saveCareer();
+        },
+      },
+      {
+        kind: "choice",
+        id: "set_pit_btn",
+        text: text("setPitBtn"),
+        help: text(s.pitButton == s.nosButton ? "setPitBtnClash" : "setPitBtnHelp"),
+        options: ["SELECT", text("triangle"), "L", "R"],
+        index: s.pitButton,
+        onChange: (ev): void => {
+          s.pitButton = ev.index;
+          saveCareer();
+        },
+      },
+      {
+        kind: "toggle",
+        id: "set_telem_hud",
+        text: text("setTelemHud"),
+        help: text("setTelemHudHelp"),
+        on: s.showTelemetryHud,
+        onChange: (ev): void => {
+          s.showTelemetryHud = ev.on;
+          saveCareer();
+        },
+      },
       {
         kind: "choice",
         id: "set_nos_btn",
@@ -5251,6 +6686,9 @@ function openSettingsPage(): void {
 
 // === src/main.ts ===
 // Main entry point for GT Beyond Career.
+
+
+
 
 
 
@@ -5327,12 +6765,15 @@ export function main(): void {
 
   on("race_grid", (ev: RaceGridPayload): void => {
     raceLive = false;
+    clearTelemetryHud();
     if (ev.replay) {
+      clearEndurance();
       return;
     }
     leaveTrack(); // a race begun again
     applySceneForActiveRace();
     prepareRaceTuning(modLaunchActive ? activeLaunchCarId : "");
+    startEnduranceOnGrid();
   });
 
   on("race_go", (ev): void => {
@@ -5342,9 +6783,15 @@ export function main(): void {
     }
   });
 
+  on("lap", (ev: LapPayload): void => {
+    enduranceOnLap(ev.car, ev.replay);
+  });
+
   on("race_end", (ev: RaceEndPayload): void => {
     raceLive = false;
     leaveTrack();
+    clearEndurance();
+    clearTelemetryHud();
     clearRaceTuning();
     clearSceneAfterRace();
     if (!ev.owner && ev.finished && ev.prize > 0) {
@@ -5357,6 +6804,21 @@ export function main(): void {
     if (ev.place == "race" && raceLive) {
       tickOdometer(ev.deltaMs);
       tickNitrousFrame(ev.deltaMs);
+      const needEnd: boolean = isEnduranceNeeded();
+      const needTel: boolean = careerState.settings.showTelemetryHud;
+      if (needEnd || needTel) {
+        const res = telemetry(0);
+        const tel: CarTelemetry | nil = res.ok ? res.value : null;
+        if (needEnd) {
+          tickEnduranceFrame(ev.deltaMs, tel);
+        }
+        if (needTel) {
+          tickTelemetryHud(ev.deltaMs, tel);
+        }
+      }
+    } else if (ev.place == "replay" && careerState.settings.showTelemetryHud) {
+      const res = telemetry(0);
+      tickTelemetryHud(ev.deltaMs, res.ok ? res.value : null);
     }
   });
 }
