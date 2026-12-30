@@ -1,0 +1,93 @@
+{
+ "japan": {
+  "label": "Japan",
+  "x": 1729,
+  "top": 291,
+  "bottom": 507,
+  "width": 158
+ },
+ "europe": {
+  "label": "Europe",
+  "x": 1013,
+  "top": 224,
+  "bottom": 435,
+  "width": 149
+ },
+ "america": {
+  "label": "America",
+  "x": 428,
+  "top": 239,
+  "bottom": 481,
+  "width": 224
+ },
+ "beginner": {
+  "label": "Beginner",
+  "x": 125,
+  "top": 514,
+  "bottom": 754,
+  "width": 229
+ },
+ "amateur": {
+  "label": "Amateur",
+  "x": 374,
+  "top": 582,
+  "bottom": 817,
+  "width": 233
+ },
+ "pro": {
+  "label": "Professional",
+  "x": 846,
+  "top": 541,
+  "bottom": 802,
+  "width": 224
+ },
+ "extreme": {
+  "label": "Extreme",
+  "x": 1151,
+  "top": 600,
+  "bottom": 791,
+  "width": 224
+ },
+ "endurance": {
+  "label": "Endurance",
+  "x": 1430,
+  "top": 554,
+  "bottom": 766,
+  "width": 232
+ },
+ "rally": {
+  "label": "Rally",
+  "x": 628,
+  "top": 513,
+  "bottom": 708,
+  "width": 220
+ },
+ "special": {
+  "label": "Special",
+  "x": 737,
+  "top": 235,
+  "bottom": 486,
+  "width": 212
+ },
+ "onemake": {
+  "label": "One-Make",
+  "x": 1373,
+  "top": 308,
+  "bottom": 436,
+  "width": 204
+ },
+ "beyond": {
+  "label": "GT Beyond",
+  "x": 148,
+  "top": 335,
+  "bottom": 478,
+  "width": 219
+ },
+ "bounty": {
+  "label": "Bounty",
+  "x": 1730,
+  "top": 620,
+  "bottom": 789,
+  "width": 228
+ }
+}
